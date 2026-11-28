@@ -281,6 +281,20 @@ sub UpdateLibraryHero(position as object)
         return
     end if
     RenderLibraryHero(m.items[flat])
+
+    ' High-priority, predictive: hero/poster assets for likely-next items.
+    heroUrls = []
+    for offset = -1 to 2
+        idx = flat + offset
+        if idx >= 0 and idx < m.items.Count()
+            m2 = m.items[idx]
+            if m2 <> invalid
+                if m2.background <> invalid and m2.background <> "" then heroUrls.Push(StringOf(m2.background))
+                if m2.logo <> invalid and m2.logo <> "" then heroUrls.Push(StringOf(m2.logo))
+            end if
+        end if
+    end for
+    if heroUrls.Count() > 0 then ImageCachePrefetch(heroUrls, true)
 end sub
 
 ' Saved items are slim (name/poster/metaType/posterShape); the shared hero

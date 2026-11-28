@@ -56,6 +56,17 @@ sub init()
     m.discoverRetryCount = 0
     m.discoverMaxRetries = 3
     m.discoverRetryOffset = 0
+    m.discoverPrefetchSettle = m.top.FindNode("discoverPrefetchSettle")
+    if m.discoverPrefetchSettle <> invalid then m.discoverPrefetchSettle.ObserveField("fire", "onDiscoverPrefetchSettle")
+    m.discoverPendingFocusRow = -1
+    m.discoverCommittedFocusRow = -1
+    m.discoverCommittedDir = 1
+    m.discoverCommittedMode = ""
+    m.discoverCommittedWindow = []
+    m.discoverPrefetchGen = 0
+    m.discoverMetaTasks = []
+    m.discoverMetaKeys = {}
+    m.discoverMetaQueue = []
 end sub
 
 function OnEnter(params as object) as void
@@ -78,6 +89,8 @@ function OnEnter(params as object) as void
     CancelLoad()
     CancelSources()
     if m.discoverRetryTimer <> invalid then m.discoverRetryTimer.control = "stop"
+    if m.discoverPrefetchSettle <> invalid then m.discoverPrefetchSettle.control = "stop"
+    m.discoverPendingFocusRow = -1
     m.discoverRetryCount = 0
 
     m.targetCatalog = invalid
@@ -99,8 +112,10 @@ end function
 
 function OnExit() as void
     if m.discoverRetryTimer <> invalid then m.discoverRetryTimer.control = "stop"
+    if m.discoverPrefetchSettle <> invalid then m.discoverPrefetchSettle.control = "stop"
     CancelLoad()
     CancelSources()
+    CancelDiscoverMetaPrefetch()
 end function
 
 function OnBackPressed() as boolean
@@ -591,6 +606,14 @@ end sub
 
 ' A fresh filter set: start back at page 0.
 sub ResetDiscover()
+    CancelDiscoverMetaPrefetch()
+    m.discoverPendingFocusRow = -1
+    m.discoverCommittedFocusRow = -1
+    m.discoverCommittedDir = 1
+    m.discoverCommittedMode = ""
+    m.discoverCommittedWindow = []
+    if m.discoverPrefetchGen = invalid then m.discoverPrefetchGen = 0
+    m.discoverPrefetchGen = m.discoverPrefetchGen + 1
     m.metas = []
     m.allLoaded = false
     m.loaded = false
@@ -713,8 +736,16 @@ sub UpdateFiltersHint()
     end if
 end sub
 
+function DiscoverFocusRowOrDefault() as integer
+    data = invalid
+    if m.grid <> invalid then data = m.grid.rowItemFocused
+    if data <> invalid and data.Count() >= 1 and data[0] <> invalid and data[0] >= 0 then return data[0]
+    return 0
+end function
+
 sub RefreshDiscoverHeroFromFocus()
-    data = m.grid.rowItemFocused
+    data = invalid
+    if m.grid <> invalid then data = m.grid.rowItemFocused
     if data <> invalid and data.Count() >= 2
         row = data[0]
         col = data[1]
@@ -741,6 +772,486 @@ sub UpdateDiscoverHero(position as object)
         return
     end if
     RenderDiscoverHero(m.metas[flat])
+
+    ' Defer directional hero-art window prefetch/enrichment until focus settles
+    ' to avoid wasting work while fast-scrolling. Hero render stays immediate.
+    m.discoverPendingFocusRow = row
+    if m.discoverPrefetchSettle <> invalid
+        m.discoverPrefetchSettle.control = "stop"
+        m.discoverPrefetchSettle.control = "start"
+    else
+        DiscoverCommitPrefetchWindow(row)
+    end if
+end sub
+
+' Prefetch hero background/logo for all metas in the given row indices.
+' Posters are intentionally excluded (Roku handles poster caching).
+sub PrefetchDiscoverHeroRows(rows as object, anchorRow = -1 as integer)
+    if m.metas = invalid or m.metas.Count() = 0 then return
+    if m.chunk = invalid or m.chunk <= 0 then return
+    if rows = invalid or rows.Count() = 0 then return
+    urls = []
+    for each r in rows
+        if r = invalid or r < 0 then continue for
+        base = r * m.chunk
+        if base >= m.metas.Count() then continue for
+        maxCol = m.chunk - 1
+        last = base + maxCol
+        if last >= m.metas.Count() then last = m.metas.Count() - 1
+        for i = base to last
+            meta = m.metas[i]
+            if meta = invalid then continue for
+            if meta.background <> invalid and meta.background <> "" then urls.Push(StringOf(meta.background))
+            if meta.logo <> invalid and meta.logo <> "" then urls.Push(StringOf(meta.logo))
+        end for
+    end for
+    if urls.Count() > 0
+        ' Skip URLs already in cache index to reduce redundant high-pri requests.
+        needed = []
+        cached = invalid
+        if m.global <> invalid and m.global.imageCacheTask <> invalid
+            cached = m.global.imageCacheTask.cached
+        end if
+        for each u in urls
+            req = ImageCacheRequestUrl(u)
+            if req = "" then continue for
+            if cached <> invalid and cached.DoesExist(req) then continue for
+            needed.Push(u)
+        end for
+        if needed.Count() > 0 then ImageCachePrefetch(needed, true)
+    end if
+    QueueDiscoverMetaPrefetchForRows(rows, anchorRow)
+end sub
+
+sub QueueDiscoverMetaPrefetchForRows(rows as object, anchorRow = -1 as integer)
+    ' Windowed enrichment for slim catalog items: fetch per-title meta (same
+    ' add-on) for items in the prefetched rows so hero background/logo URLs can
+    ' be discovered and byte-prefetched. Queue is prioritized by proximity to the
+    ' focused/anchor row so relevant hero art is fetched promptly.
+    if m.metas = invalid or m.metas.Count() = 0 then return
+    if m.chunk = invalid or m.chunk <= 0 then return
+    if m.selectedCatalog = invalid then return
+    if m.stores = invalid or m.stores.episodes = invalid then return
+    if rows = invalid or rows.Count() = 0 then return
+
+    ' Rebuild pending queue for this window so focus/lookahead changes don't
+    ' leave relevant rows stuck behind stale work. In-flight tasks keep running;
+    ' pending candidates are reprioritized/recreated for the current window.
+    if m.discoverMetaQueue <> invalid
+        for each q in m.discoverMetaQueue
+            if q <> invalid and q.key <> invalid and m.discoverMetaKeys <> invalid
+                m.discoverMetaKeys.Delete(q.key)
+            end if
+        end for
+    end if
+    m.discoverMetaQueue = []
+
+    if anchorRow < 0 then anchorRow = rows[0]
+    anchorBase = anchorRow * m.chunk
+    if anchorBase < 0 then anchorBase = 0
+
+    for each r in rows
+        if r = invalid or r < 0 then continue for
+        base = r * m.chunk
+        if base >= m.metas.Count() then continue for
+        maxCol = m.chunk - 1
+        last = base + maxCol
+        if last >= m.metas.Count() then last = m.metas.Count() - 1
+        rowDist = Abs(r - anchorRow)
+        for i = base to last
+            meta = m.metas[i]
+            if meta = invalid then continue for
+            metaId = StringOf(meta.id)
+            metaType = StringOf(meta.type)
+            if metaType = "" and m.selectedCatalog <> invalid then metaType = StringOf(m.selectedCatalog.rawType)
+            if metaId = "" or metaType = "" then continue for
+            key = metaType + "|" + metaId
+
+            ' If full meta already cached centrally, apply it and prefetch hero art.
+            cachedFull = m.stores.episodes.callFunc("EpisodesFullMeta", metaType, metaId)
+            if cachedFull <> invalid
+                full = m.stores.episodes.callFunc("EpisodesMergeMeta", meta, cachedFull)
+                display = m.stores.episodes.callFunc("EpisodesDisplayMeta", full)
+                if display <> invalid
+                    m.metas[i] = display
+                    PrefetchDiscoverMetaHeroArt(display)
+                end if
+                continue for
+            end if
+
+            if m.discoverMetaKeys <> invalid and m.discoverMetaKeys.DoesExist(key) then continue for
+            if not DiscoverMetaNeedsEnrichment(meta) then continue for
+            col = i - base
+            prio = rowDist * 100 + col
+            m.discoverMetaQueue.Push({ idx: i, key: key, metaType: metaType, metaId: metaId, prio: prio })
+            m.discoverMetaKeys[key] = true
+        end for
+    end for
+
+    if m.discoverMetaQueue <> invalid and m.discoverMetaQueue.Count() > 1
+        m.discoverMetaQueue.SortBy("prio", "r")
+    end if
+    DrainDiscoverMetaPrefetchQueue()
+end sub
+
+function DiscoverMetaNeedsEnrichment(meta as object) as boolean
+    if meta = invalid then return false
+    if m.stores <> invalid and m.stores.episodes <> invalid
+        if m.stores.episodes.callFunc("EpisodesNeedsMetaFetch", meta) then return true
+    end if
+    if StringOf(meta.background).Trim() = "" then return true
+    if StringOf(meta.logo).Trim() = "" then return true
+    if StringOf(meta.description).Trim() = "" then return true
+    return false
+end function
+
+sub PrefetchDiscoverMetaHeroArt(meta as object)
+    if meta = invalid then return
+    urls = []
+    if meta.background <> invalid and meta.background <> "" then urls.Push(StringOf(meta.background))
+    if meta.logo <> invalid and meta.logo <> "" then urls.Push(StringOf(meta.logo))
+    if urls.Count() = 0 then return
+
+    ' Only request hero background/logo not already in the byte-cache index.
+    ' The image-cache task dedupes queued/in-flight/failed URLs; avoid a sticky
+    ' per-URL suppression here so enrichment can (re)request when needed.
+    needed = []
+    cached = invalid
+    if m.global <> invalid and m.global.imageCacheTask <> invalid
+        cached = m.global.imageCacheTask.cached
+    end if
+    for each u in urls
+        req = ImageCacheRequestUrl(u)
+        if req = "" then continue for
+        if cached <> invalid and cached.DoesExist(req) then continue for
+        needed.Push(u)
+    end for
+    if needed.Count() > 0 then ImageCachePrefetch(needed, true)
+end sub
+
+sub DrainDiscoverMetaPrefetchQueue()
+    if m.discoverMetaQueue = invalid then m.discoverMetaQueue = []
+    if m.discoverMetaTasks = invalid then m.discoverMetaTasks = []
+    if m.selectedCatalog = invalid then return
+    address = StringOf(m.selectedCatalog.address)
+    if address = "" then return
+    while m.discoverMetaTasks.Count() < 2 and m.discoverMetaQueue.Count() > 0
+        candidate = m.discoverMetaQueue.Shift()
+        if candidate = invalid then continue while
+        ' Skip if no longer valid
+        if candidate.idx = invalid or candidate.idx < 0 or candidate.idx >= m.metas.Count()
+            if m.discoverMetaKeys <> invalid then m.discoverMetaKeys.Delete(candidate.key)
+            continue while
+        end if
+        current = m.metas[candidate.idx]
+        if current = invalid or StringOf(current.id) <> candidate.metaId
+            if m.discoverMetaKeys <> invalid then m.discoverMetaKeys.Delete(candidate.key)
+            continue while
+        end if
+        task = AsyncTask_Launch(m.top, "MetaLoaderTask", "onDiscoverMetaLoaded", {
+            addonAddress: address
+            metaType: candidate.metaType
+            metaId: candidate.metaId
+        }, "discoverMeta")
+        if task = invalid
+            if m.discoverMetaKeys <> invalid then m.discoverMetaKeys.Delete(candidate.key)
+            continue while
+        end if
+        m.discoverMetaTasks.Push({ task: task, key: candidate.key, idx: candidate.idx })
+        print "[discover] meta enrich fetch " + candidate.metaType + "/" + candidate.metaId
+    end while
+end sub
+
+sub onDiscoverMetaLoaded(event as object)
+    if event = invalid then return
+    task = event.getRoSGNode()
+    if task = invalid then return
+
+    completed = invalid
+    remaining = []
+    for each entry in m.discoverMetaTasks
+        isMatch = false
+        if completed = invalid and entry <> invalid and entry.task <> invalid
+            isMatch = entry.task.isSameNode(task)
+        end if
+        if isMatch
+            completed = entry
+        else
+            if entry <> invalid then remaining.Push(entry)
+        end if
+    end for
+    m.discoverMetaTasks = remaining
+    if completed = invalid then return
+    if m.discoverMetaKeys <> invalid then m.discoverMetaKeys.Delete(completed.key)
+
+    result = task.result
+    AsyncTask_Reap(task, m.top, false)
+
+    if result <> invalid and result.ok = true and result.meta <> invalid and m.stores <> invalid and m.stores.episodes <> invalid
+        baseMeta = invalid
+        if completed.idx <> invalid and completed.idx >= 0 and completed.idx < m.metas.Count()
+            current = m.metas[completed.idx]
+            if current <> invalid and StringOf(current.id) = StringOf(result.meta.id)
+                baseMeta = current
+            end if
+        end if
+        if baseMeta = invalid then baseMeta = { id: result.meta.id, type: result.meta.type }
+        full = m.stores.episodes.callFunc("EpisodesMergeMeta", baseMeta, result.meta)
+        m.stores.episodes.callFunc("EpisodesCacheFullMeta", full)
+        display = m.stores.episodes.callFunc("EpisodesDisplayMeta", full)
+        hasHero = false
+        if display <> invalid
+            if StringOf(display.background).Trim() <> "" or StringOf(display.logo).Trim() <> "" then hasHero = true
+        end if
+        if display <> invalid and completed.idx <> invalid and completed.idx >= 0 and completed.idx < m.metas.Count()
+            current = m.metas[completed.idx]
+            if current <> invalid and StringOf(current.id) = StringOf(display.id)
+                m.metas[completed.idx] = display
+                focus = m.grid.rowItemFocused
+                isFocusedItem = false
+                if focus <> invalid and focus.Count() >= 2 and m.chunk <> invalid and m.chunk > 0
+                    focusFlat = focus[0] * m.chunk + focus[1]
+                    if focusFlat = completed.idx then isFocusedItem = true
+                end if
+                rowIdx = -1
+                if m.chunk <> invalid and m.chunk > 0 then rowIdx = Int(completed.idx / m.chunk)
+                inWindow = DiscoverRowInCurrentWindow(rowIdx)
+                ' Prefetch hero art only when relevant to current window/focus; avoids
+                ' wasting bandwidth/cache on items scrolled past before enrichment.
+                if inWindow or isFocusedItem
+                    PrefetchDiscoverMetaHeroArt(display)
+                end if
+                if isFocusedItem then RenderDiscoverHero(display)
+            end if
+        end if
+        artInfo = "no-hero"
+        if hasHero then artInfo = "has-hero"
+        print "[discover] meta enrich ok " + StringOf(completed.key) + " " + artInfo
+    else
+        err = ""
+        if result <> invalid and result.error <> invalid then err = " " + StringOf(result.error)
+        print "[discover] meta enrich failed " + StringOf(completed.key) + err
+    end if
+
+    DrainDiscoverMetaPrefetchQueue()
+end sub
+
+sub CancelDiscoverMetaPrefetch()
+    if m.discoverPrefetchSettle <> invalid then m.discoverPrefetchSettle.control = "stop"
+    m.discoverPendingFocusRow = -1
+    if m.discoverMetaTasks <> invalid
+        for each entry in m.discoverMetaTasks
+            if entry <> invalid and entry.task <> invalid then AsyncTask_Reap(entry.task, m.top, true)
+        end for
+    end if
+    m.discoverMetaTasks = []
+    m.discoverMetaKeys = {}
+    m.discoverMetaQueue = []
+end sub
+
+sub onDiscoverPrefetchSettle()
+    row = m.discoverPendingFocusRow
+    if row = invalid then row = DiscoverFocusRowOrDefault()
+    DiscoverCommitPrefetchWindow(row)
+end sub
+
+function DiscoverTotalRows() as integer
+    if m.chunk = invalid or m.chunk <= 0 or m.metas = invalid then return 0
+    return Int((m.metas.Count() + m.chunk - 1) / m.chunk)
+end function
+
+function DiscoverClampRow(rowIdx as integer) as integer
+    if rowIdx = invalid then rowIdx = 0
+    total = DiscoverTotalRows()
+    if rowIdx < 0 then rowIdx = 0
+    if total > 0 and rowIdx >= total then rowIdx = total - 1
+    if rowIdx < 0 then rowIdx = 0
+    return rowIdx
+end function
+
+function DiscoverNormalizeRowSet(rows as object) as object
+    unique = {}
+    normalized = []
+    if rows = invalid then return normalized
+    total = DiscoverTotalRows()
+    for each r in rows
+        if r = invalid then continue for
+        rowIdx = Int(r)
+        if rowIdx < 0 then continue for
+        if total > 0 and rowIdx >= total then continue for
+        key = rowIdx.ToStr()
+        if unique.DoesExist(key) then continue for
+        unique[key] = true
+        normalized.Push(rowIdx)
+    end for
+    if normalized.Count() > 1 then normalized.Sort()
+    return normalized
+end function
+
+function DiscoverWindowsEqual(a as object, b as object) as boolean
+    if a = invalid and b = invalid then return true
+    if a = invalid or b = invalid then return false
+    if a.Count() <> b.Count() then return false
+    for i = 0 to a.Count() - 1
+        if a[i] <> b[i] then return false
+    end for
+    return true
+end function
+
+function DiscoverForwardWindowRows(focusedRow as integer, dir as integer) as object
+    if dir = 0 then dir = 1
+    rows = []
+    for offset = 0 to 2
+        rows.Push(focusedRow + (offset * dir))
+    end for
+    return DiscoverNormalizeRowSet(rows)
+end function
+
+function DiscoverSymmetricWindowRows(focusedRow as integer) as object
+    ' Discontinuity (far jump/local reversal): symmetric ±1 around landed focus.
+    return DiscoverNormalizeRowSet([focusedRow - 1, focusedRow, focusedRow + 1])
+end function
+
+function DiscoverRowInList(rows as object, rowIdx as integer) as boolean
+    if rows = invalid or rowIdx = invalid then return false
+    for each r in rows
+        if r = rowIdx then return true
+    end for
+    return false
+end function
+
+function DiscoverRowInCurrentWindow(rowIdx as integer) as boolean
+    if rowIdx = invalid or rowIdx < 0 then return false
+    return DiscoverRowInList(m.discoverCommittedWindow, rowIdx)
+end function
+
+' Backward-compatible helper name; returns current committed window when available.
+function DiscoverPrefetchWindowRows(focusedRow as integer, dir as integer) as object
+    if m.discoverCommittedWindow <> invalid and m.discoverCommittedWindow.Count() > 0
+        return m.discoverCommittedWindow
+    end if
+    return DiscoverForwardWindowRows(focusedRow, dir)
+end function
+
+' Commit hero bg/logo prefetch + slim-meta enrichment window after focus settles.
+' Policy: initial [0,1,2]; sequential forward (same dir, within window or <=1 step
+' beyond forward edge) keeps 2 ahead; discontinuous (far jump/gap or local
+' reversal/step-back, incl. large same-dir skip) uses symmetric ±1.
+sub DiscoverCommitPrefetchWindow(focusedRow as integer)
+    if focusedRow = invalid then focusedRow = 0
+    focusedRow = DiscoverClampRow(focusedRow)
+
+    prevFocus = m.discoverCommittedFocusRow
+    prevDir = m.discoverCommittedDir
+    if prevDir = invalid or prevDir = 0 then prevDir = 1
+    prevMode = StringOf(m.discoverCommittedMode)
+    prevWindow = m.discoverCommittedWindow
+    if prevWindow = invalid then prevWindow = []
+
+    mode = "forward"
+    dir = prevDir
+    window = []
+
+    if prevFocus < 0 or prevMode = ""
+        ' Initial: first load lands on first tile/row (or seeded focus), no previous
+        ' committed window -> focused + 2 ahead in default direction.
+        dir = 1
+        mode = "forward"
+        window = DiscoverForwardWindowRows(focusedRow, dir)
+    else
+        delta = focusedRow - prevFocus
+        if delta = 0
+            window = prevWindow
+            if window = invalid or window.Count() = 0
+                mode = prevMode
+                if mode = "" then mode = "forward"
+                if mode = "symmetric"
+                    window = DiscoverSymmetricWindowRows(focusedRow)
+                else
+                    window = DiscoverForwardWindowRows(focusedRow, dir)
+                end if
+            else
+                mode = prevMode
+                dir = prevDir
+                ' Same committed focus/window: no-op.
+                return
+            end if
+        else
+            moveDir = 1
+            if delta < 0 then moveDir = -1
+            sequential = false
+            if prevMode = "symmetric"
+                ' Continuous forward from symmetric center: adjacent step only.
+                if Abs(delta) = 1 then sequential = true
+            else
+                ' Directional/initial forward window: same direction and within window
+                ' or <= 1 step beyond forward edge (no coverage gap).
+                if moveDir = prevDir
+                    stepUnits = delta * moveDir ' positive steps in moveDir
+                    inWindow = DiscoverRowInList(prevWindow, focusedRow)
+                    if inWindow or (stepUnits >= 1 and stepUnits <= 3)
+                        sequential = true
+                    end if
+                end if
+            end if
+
+            if sequential
+                mode = "forward"
+                dir = moveDir
+                window = DiscoverForwardWindowRows(focusedRow, dir)
+            else
+                ' Discontinuous (far jump/gap or local reversal/step-back): symmetric ±1.
+                mode = "symmetric"
+                dir = moveDir
+                window = DiscoverSymmetricWindowRows(focusedRow)
+            end if
+        end if
+    end if
+
+    if window = invalid or window.Count() = 0
+        window = DiscoverForwardWindowRows(focusedRow, dir)
+        mode = "forward"
+    end if
+
+    if prevFocus >= 0 and DiscoverWindowsEqual(prevWindow, window) and focusedRow = prevFocus and mode = prevMode and dir = prevDir
+        return
+    end if
+    ' If computed window is identical but focus/mode changed in a meaningful way is
+    ' unlikely; still avoid redundant prefetch/enrichment churn when window is same.
+    if DiscoverWindowsEqual(prevWindow, window) and prevFocus >= 0 and m.discoverPrefetchGen <> invalid and m.discoverPrefetchGen > 0 and mode = prevMode
+        ' Keep committed focus/dir in sync, but skip expensive work.
+        m.discoverCommittedFocusRow = focusedRow
+        m.discoverCommittedDir = dir
+        m.discoverCommittedMode = mode
+        m.discoverCommittedWindow = window
+        return
+    end if
+
+    m.discoverCommittedFocusRow = focusedRow
+    m.discoverCommittedDir = dir
+    m.discoverCommittedMode = mode
+    m.discoverCommittedWindow = window
+    if m.discoverPrefetchGen = invalid then m.discoverPrefetchGen = 0
+    m.discoverPrefetchGen = m.discoverPrefetchGen + 1
+    PrefetchDiscoverHeroRows(window, focusedRow)
+end sub
+
+sub PrefetchDiscoverRowsAhead(focusedRow as integer)
+    ' Kept for compatibility; commits window immediately (callers that want
+    ' debounced behavior should go through settle path).
+    DiscoverCommitPrefetchWindow(focusedRow)
+end sub
+
+' Seed hero-art prefetch window for initial load (first tile/row, no previous
+' committed window -> [0,1,2]). Commits immediately.
+sub PrefetchDiscoverInitialHeroRows(focusedRow = 0 as integer)
+    if focusedRow = invalid then focusedRow = 0
+    if m.discoverPrefetchSettle <> invalid then m.discoverPrefetchSettle.control = "stop"
+    m.discoverPendingFocusRow = focusedRow
+    m.discoverCommittedFocusRow = -1
+    m.discoverCommittedMode = ""
+    m.discoverCommittedWindow = []
+    DiscoverCommitPrefetchWindow(focusedRow)
 end sub
 
 sub ClearDiscoverHero()
@@ -825,6 +1336,9 @@ sub onDiscoverLoaded()
         m.grid.jumpToRowItem = [0, 0]
         m.status.text = ""
         RefreshDiscoverHeroFromFocus()
+        ' Prefetch hero background/logo (and enrich slim metas) for the focused
+        ' row + next 2. When chips hold focus on entry, seed from row 0.
+        PrefetchDiscoverInitialHeroRows(DiscoverFocusRowOrDefault())
         LandingChipsFocus()
     else
         m.discoverRetryCount = 0
@@ -853,6 +1367,11 @@ sub onDiscoverLoaded()
             m.allLoaded = not result.hasMore
             UpdateGrid(AppendRestorePosition())
             RefreshDiscoverHeroFromFocus()
+            ' Keep lookahead warm around the restored focus after more rows land.
+            restore = m.grid.rowItemFocused
+            focusRow = 0
+            if restore <> invalid and restore.Count() >= 1 then focusRow = restore[0]
+            PrefetchDiscoverInitialHeroRows(focusRow)
         end if
     end if
 end sub
@@ -925,6 +1444,7 @@ sub UpdateGrid(rowToShow = invalid as dynamic)
     if rowToShow <> invalid and m.grid.numRows > 0
         m.grid.jumpToRowItem = rowToShow
     end if
+
 end sub
 
 sub CancelLoad()
@@ -1034,6 +1554,13 @@ function onKeyEvent(key as string, press as boolean) as boolean
     else if key = "down" and m.filterBar.callFunc("FocusIsOnChips")
         m.filterBar.callFunc("BlurChips")
         m.grid.SetFocus(true)
+        ' Seed hero/logo prefetch+enrichment around the row that becomes focused.
+        if m.metas <> invalid and m.metas.Count() > 0
+            focusRow = DiscoverFocusRowOrDefault()
+            ' Seed/ensure window around the row that becomes focused.
+            PrefetchDiscoverInitialHeroRows(focusRow)
+            RefreshDiscoverHeroFromFocus()
+        end if
         UpdateFiltersHint()
         return true
     else if key = "up" and m.grid.HasFocus()

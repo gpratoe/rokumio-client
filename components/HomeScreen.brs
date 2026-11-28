@@ -46,6 +46,24 @@ sub init()
     m.heroMetaTask = invalid
     m.heroMetaTaskKey = ""
     m.heroFocusKey = ""
+    m.homeVDir = 1
+    m.homeHDir = 1
+    m.homeHExtent = 6
+    m.homeLastFocusRow = -1
+    m.homeLastFocusCol = -1
+    ' Committed prefetch window state (settle-classified): used for continuity/jump
+    ' detection and to avoid fast-scroll waste. Separate from per-move tracking.
+    m.homeCommittedFocusRow = -1
+    m.homeCommittedFocusCol = -1
+    m.homeCommittedVDir = 1
+    m.homeCommittedHDir = 1
+    m.homeCommittedVMode = ""
+    m.homeCommittedHMode = ""
+    m.homeCommittedHExtent = 6
+    m.homeCommittedRails = []
+    m.homeCommittedCols = []
+    m.heroRenderedKey = ""
+    m.heroRenderedSig = ""
     m.homeEmpty = m.top.FindNode("homeEmpty")
     m.heroBeforeBusy = ""
 
@@ -229,7 +247,20 @@ sub ApplyCatalogRow(row as object)
     m.catalog.numRows = m.gridRows.Count()
     ApplyCatalogSizes()
     ResyncRowLabels()
-    RefreshHomeHeroFromFocus()
+    ' Avoid reprocessing the same focused hero for every streamed row insert.
+    if m.heroRenderedKey = "" or m.heroRenderedKey = invalid
+        RefreshHomeHeroFromFocus()
+    else
+        data = m.catalog.rowItemFocused
+        if data = invalid or data.Count() < 2
+            RefreshHomeHeroFromFocus()
+        end if
+    end if
+    ' If streamed row lands inside the current committed prefetch window, refresh
+    ' execution so newly available hero art/enrichment can be prefetched.
+    if m.homeCommittedRails <> invalid and HomeRailInList(m.homeCommittedRails, slot)
+        HomeRefreshCommittedPrefetchWindow()
+    end if
 end sub
 
 ' Rewrite row titles so duplicated catalog names carry their type suffix; only
@@ -281,9 +312,27 @@ sub BuildRows()
     end for
     m.catalog.content = content
     if m.gridRows.Count() > 0 then m.catalog.numRows = m.gridRows.Count()
+    ' Grid structure/indices changed: reset committed prefetch window state.
+    m.homeCommittedFocusRow = -1
+    m.homeCommittedFocusCol = -1
+    m.homeCommittedVDir = 1
+    m.homeCommittedHDir = 1
+    m.homeCommittedVMode = ""
+    m.homeCommittedHMode = ""
+    m.homeCommittedHExtent = 6
+    m.homeCommittedRails = []
+    m.homeCommittedCols = []
     ApplyCatalogSizes()
     UpdateHomeEmptyState()
     RefreshHomeHeroFromFocus()
+    ' Seed initial committed prefetch window promptly on first build.
+    if m.homeCommittedFocusRow < 0
+        focusPos = m.catalog.rowItemFocused
+        if focusPos = invalid and m.gridRows <> invalid and m.gridRows.Count() > 0
+            focusPos = [0, 0]
+        end if
+        if focusPos <> invalid and focusPos.Count() >= 2 then HomeCommitPrefetchWindow(focusPos[0], focusPos[1])
+    end if
 end sub
 
 ' Keep the top hero synchronized with the focused poster. The focused row is
@@ -313,7 +362,9 @@ sub UpdateHomeHero(position as dynamic)
         CancelHeroPrefetch()
         return
     end if
+
     key = HomeHeroMetaKey(meta)
+    sameFocus = (m.homeLastFocusRow = rowIndex and m.homeLastFocusCol = itemIndex and m.heroFocusKey = key)
     if key <> m.heroFocusKey
         CancelHeroMetaRequest()
         CancelHeroPrefetch()
@@ -330,17 +381,27 @@ sub UpdateHomeHero(position as dynamic)
         metas[itemIndex] = displayMeta
         UpdateHomeTileMeta(rowIndex, itemIndex, displayMeta)
     end if
-    RenderHomeHero(displayMeta)
+
+    sig = HomeHeroRenderSig(displayMeta)
+    if (not sameFocus) or m.heroRenderedKey <> key or m.heroRenderedSig <> sig
+        RenderHomeHero(displayMeta)
+        m.heroRenderedKey = key
+        m.heroRenderedSig = sig
+    end if
     meta = displayMeta
+
+    ' Update direction/extent immediately to preserve semantics across rapid moves,
+    ' but defer heavy window prefetch/enrichment to heroPrefetchDelay settle.
+    if not sameFocus
+        HomeUpdatePrefetchDirections(rowIndex, itemIndex)
+    end if
 
     needsHeroMeta = false
     if m.stores <> invalid and m.gridRows[rowIndex].source = "library"
         needsHeroMeta = m.stores.episodes.callFunc("EpisodesNeedsMetaFetch", meta)
         if StringOf(meta.background).Trim() = "" or StringOf(meta.description).Trim() = "" then needsHeroMeta = true
         if StringOf(meta.logo).Trim() = "" or Type(meta.genres) <> "roArray" then needsHeroMeta = true
-        ' A full meta cached centrally (e.g. fetched by Details/Episodes) can fill
-        ' the hero without another request, but we must not pull its episode list
-        ' into the grid row or the focus path.
+        ' A full meta cached centrally can fill the hero without another request.
         if needsHeroMeta and not m.heroMetaCache.DoesExist(key)
             cachedFull = m.stores.episodes.callFunc("EpisodesFullMeta", meta.type, meta.id)
             if cachedFull <> invalid
@@ -349,8 +410,13 @@ sub UpdateHomeHero(position as dynamic)
                 m.heroMetaCache[key] = display
                 metas[itemIndex] = display
                 UpdateHomeTileMeta(rowIndex, itemIndex, display)
-                RenderHomeHero(display)
                 meta = display
+                sig = HomeHeroRenderSig(meta)
+                if m.heroRenderedKey <> key or m.heroRenderedSig <> sig
+                    RenderHomeHero(meta)
+                    m.heroRenderedKey = key
+                    m.heroRenderedSig = sig
+                end if
                 needsHeroMeta = m.stores.episodes.callFunc("EpisodesNeedsMetaFetch", meta)
                 if StringOf(meta.background).Trim() = "" or StringOf(meta.description).Trim() = "" then needsHeroMeta = true
                 if StringOf(meta.logo).Trim() = "" or Type(meta.genres) <> "roArray" then needsHeroMeta = true
@@ -373,6 +439,15 @@ end sub
 function HomeHeroMetaKey(meta as object) as string
     if meta = invalid then return ""
     return StringOf(meta.type) + "|" + StringOf(meta.id)
+end function
+
+function HomeHeroRenderSig(meta as object) as string
+    if meta = invalid then return ""
+    name = StringOf(meta.name)
+    if name.Trim() = "" then name = StringOf(meta.title)
+    desc = StringOf(meta.description)
+    if desc.Trim() = "" then desc = StringOf(meta.overview)
+    return name + "|" + StringOf(meta.background) + "|" + StringOf(meta.logo) + "|" + StringOf(meta.poster) + "|" + desc + "|" + StringOf(meta.imdbRating) + "|" + StringOf(meta.releaseInfo)
 end function
 
 sub RenderHomeHero(meta as object)
@@ -436,13 +511,24 @@ sub onHomeHeroMetaLoaded()
     m.stores.episodes.callFunc("EpisodesCacheFullMeta", full)
     display = m.stores.episodes.callFunc("EpisodesDisplayMeta", full)
     m.heroMetaCache[request.key] = display
+    ' Focused hero meta arrived — ensure its hero art is queued (predictive path
+    ' may have missed it when the meta was still slim). No poster byte-caching.
+    urls = []
+    if display.background <> invalid and display.background <> "" then urls.Push(StringOf(display.background))
+    if display.logo <> invalid and display.logo <> "" then urls.Push(StringOf(display.logo))
+    if urls.Count() > 0 then ImageCachePrefetch(urls, true)
     if request.row < 0 or request.row >= m.gridRows.Count() then return
     row = m.gridRows[request.row]
     if request.item < 0 or request.item >= row.metas.Count() then return
     if HomeHeroMetaKey(row.metas[request.item]) <> request.key then return
     row.metas[request.item] = display
     UpdateHomeTileMeta(request.row, request.item, display)
-    RenderHomeHero(display)
+    sig = HomeHeroRenderSig(display)
+    if m.heroRenderedKey <> request.key or m.heroRenderedSig <> sig
+        RenderHomeHero(display)
+        m.heroRenderedKey = request.key
+        m.heroRenderedSig = sig
+    end if
 end sub
 
 sub CancelHeroMetaRequest()
@@ -467,6 +553,447 @@ sub CancelHeroPrefetch()
     m.heroPrefetchKeys = {}
 end sub
 
+sub HomeUpdatePrefetchDirections(rowIndex as integer, itemIndex as integer)
+    prevRow = m.homeLastFocusRow
+    prevCol = m.homeLastFocusCol
+    if prevRow = rowIndex and prevCol = itemIndex then return
+    vDir = m.homeVDir
+    hDir = m.homeHDir
+    hExtent = m.homeHExtent
+    if vDir = 0 then vDir = 1
+    if hDir = 0 then hDir = 1
+    if hExtent = invalid or hExtent < 6 then hExtent = 6
+
+    if prevRow >= 0 and rowIndex <> prevRow
+        if rowIndex > prevRow then vDir = 1 else vDir = -1
+    end if
+
+    if prevCol >= 0 and itemIndex <> prevCol
+        if itemIndex > prevCol
+            newHDir = 1
+        else
+            newHDir = -1
+        end if
+        if newHDir <> hDir
+            hDir = newHDir
+            hExtent = 6
+        else
+            movedForward = (hDir = 1 and itemIndex > prevCol) or (hDir = -1 and itemIndex < prevCol)
+            if movedForward
+                steps = Abs(itemIndex - prevCol)
+                hExtent = hExtent - steps
+                ' Keep >=2 items ahead of focus (extent >= 3 total). Extend by +4 when low.
+                if hExtent <= 3 then hExtent = hExtent + 4
+                if hExtent < 6 then hExtent = 6
+            else
+                ' Moving against current hDir without flipping (shouldn't happen often) - reset buffer.
+                hExtent = 6
+            end if
+        end if
+    else if prevRow >= 0 and rowIndex <> prevRow and (prevCol < 0 or itemIndex = prevCol)
+        ' Vertical move with same/unknown column: keep a reasonable buffer.
+        if hExtent < 6 then hExtent = 6
+    end if
+
+    m.homeVDir = vDir
+    m.homeHDir = hDir
+    m.homeHExtent = hExtent
+    m.homeLastFocusRow = rowIndex
+    m.homeLastFocusCol = itemIndex
+end sub
+
+function HomeClampRail(rowIdx as integer) as integer
+    if rowIdx = invalid then rowIdx = 0
+    if rowIdx < 0 then rowIdx = 0
+    total = 0
+    if m.gridRows <> invalid then total = m.gridRows.Count()
+    if total > 0 and rowIdx >= total then rowIdx = total - 1
+    if rowIdx < 0 then rowIdx = 0
+    return rowIdx
+end function
+
+function HomeClampCol(colIdx as integer, rowIdx as integer) as integer
+    if colIdx = invalid then colIdx = 0
+    if colIdx < 0 then colIdx = 0
+    total = 0
+    if m.gridRows <> invalid and rowIdx >= 0 and rowIdx < m.gridRows.Count()
+        metas = m.gridRows[rowIdx].metas
+        if metas <> invalid then total = metas.Count()
+    end if
+    if total > 0 and colIdx >= total then colIdx = total - 1
+    if colIdx < 0 then colIdx = 0
+    return colIdx
+end function
+
+function HomeNormalizeIntList(values as object, maxExclusive = -1 as integer) as object
+    unique = {}
+    out = []
+    if values = invalid then return out
+    for each v in values
+        if v = invalid then continue for
+        n = Int(v)
+        if n < 0 then continue for
+        if maxExclusive >= 0 and n >= maxExclusive then continue for
+        k = n.ToStr()
+        if unique.DoesExist(k) then continue for
+        unique[k] = true
+        out.Push(n)
+    end for
+    if out.Count() > 1 then out.Sort()
+    return out
+end function
+
+function HomeListsEqual(a as object, b as object) as boolean
+    if a = invalid and b = invalid then return true
+    if a = invalid or b = invalid then return false
+    if a.Count() <> b.Count() then return false
+    for i = 0 to a.Count() - 1
+        if a[i] <> b[i] then return false
+    end for
+    return true
+end function
+
+function HomeForwardRails(focusRow as integer, vDir as integer) as object
+    if vDir = 0 then vDir = 1
+    return HomeNormalizeIntList([focusRow, focusRow + vDir, focusRow + (2 * vDir)], -1)
+end function
+
+function HomeSymmetricRails(focusRow as integer) as object
+    ' Discontinuity (far jump/local reversal): symmetric ±1 rail.
+    return HomeNormalizeIntList([focusRow - 1, focusRow, focusRow + 1], -1)
+end function
+
+function HomeForwardCols(focusCol as integer, hDir as integer, hExtent as integer) as object
+    if hDir = 0 then hDir = 1
+    if hExtent = invalid or hExtent < 1 then hExtent = 6
+    cols = []
+    for k = 0 to hExtent - 1
+        cols.Push(focusCol + (k * hDir))
+    end for
+    return HomeNormalizeIntList(cols, -1)
+end function
+
+function HomeSymmetricCols(focusCol as integer, hDir as integer, hExtent as integer) as object
+    ' Discontinuity: symmetric ±1 local around focus plus forward buffer in hDir.
+    if hDir = 0 then hDir = 1
+    if hExtent = invalid or hExtent < 1 then hExtent = 6
+    cols = [focusCol - hDir] ' opposite-side immediate neighbor
+    for k = 0 to hExtent - 1
+        cols.Push(focusCol + (k * hDir))
+    end for
+    return HomeNormalizeIntList(cols, -1)
+end function
+
+function HomeRailInList(rows as object, rowIdx as integer) as boolean
+    if rows = invalid or rowIdx = invalid then return false
+    for each r in rows
+        if r = rowIdx then return true
+    end for
+    return false
+end function
+
+function HomeColInList(cols as object, colIdx as integer) as boolean
+    if cols = invalid or colIdx = invalid then return false
+    for each c in cols
+        if c = colIdx then return true
+    end for
+    return false
+end function
+
+function HomePrefetchItemRange(itemIndex as integer, count as integer, hDir as integer) as object
+    cols = []
+    for k = 0 to count - 1
+        cols.Push(itemIndex + (k * hDir))
+    end for
+    return cols
+end function
+
+' Execute hero bg/logo prefetch + in-window enrichment for an explicit committed window.
+sub HomePrefetchHeroWindowByTarget(railRows as object, cols as object, focusRow as integer, focusCol as integer)
+    if m.gridRows = invalid or m.gridRows.Count() = 0 then return
+    if railRows = invalid or cols = invalid then return
+
+    urls = []
+    enrichCandidates = []
+    for each rr in railRows
+        if rr < 0 or rr >= m.gridRows.Count() then continue for
+        row = m.gridRows[rr]
+        metas = row.metas
+        if metas = invalid then continue for
+        for each col in cols
+            if col < 0 or col >= metas.Count() then continue for
+            meta = metas[col]
+            if meta = invalid or (meta.seeMore <> invalid and meta.seeMore = true) then continue for
+            key = HomeHeroMetaKey(meta)
+            eff = meta
+            if key <> "" and m.heroMetaCache <> invalid and m.heroMetaCache.DoesExist(key)
+                eff = m.heroMetaCache[key]
+            else if key <> "" and m.stores <> invalid and m.stores.episodes <> invalid
+                cachedFull = m.stores.episodes.callFunc("EpisodesFullMeta", meta.type, meta.id)
+                if cachedFull <> invalid
+                    if m.heroMetaCache = invalid then m.heroMetaCache = {}
+                    if not m.heroMetaCache.DoesExist(key)
+                        full = m.stores.episodes.callFunc("EpisodesMergeMeta", meta, cachedFull)
+                        display = m.stores.episodes.callFunc("EpisodesDisplayMeta", full)
+                        m.heroMetaCache[key] = display
+                        metas[col] = display
+                        UpdateHomeTileMeta(rr, col, display)
+                        eff = display
+                    else
+                        eff = m.heroMetaCache[key]
+                    end if
+                end if
+            end if
+            if eff.background <> invalid and eff.background <> "" then urls.Push(StringOf(eff.background))
+            if eff.logo <> invalid and eff.logo <> "" then urls.Push(StringOf(eff.logo))
+
+            ' Collect enrichment candidates for items in window lacking hero art.
+            if key <> "" and not (m.heroMetaCache <> invalid and m.heroMetaCache.DoesExist(key))
+                needs = false
+                if StringOf(eff.background).Trim() = "" then needs = true
+                if StringOf(eff.logo).Trim() = "" then needs = true
+                if needs and not (m.heroPrefetchKeys <> invalid and m.heroPrefetchKeys.DoesExist(key)) and not (m.heroMetaTaskKey <> invalid and m.heroMetaTaskKey = key)
+                    enrichCandidates.Push({
+                        row: rr
+                        item: col
+                        meta: meta
+                        key: key
+                        source: row.source
+                        addonAddress: StringOf(row.addonAddress)
+                        rawType: StringOf(row.metaType)
+                        rowDist: Abs(rr - focusRow)
+                        colDist: Abs(col - focusCol)
+                    })
+                end if
+            end if
+        end for
+    end for
+
+    if urls.Count() > 0
+        needed = []
+        cached = invalid
+        if m.global <> invalid and m.global.imageCacheTask <> invalid
+            cached = m.global.imageCacheTask.cached
+        end if
+        for each u in urls
+            req = ImageCacheRequestUrl(u)
+            if req = "" then continue for
+            if cached <> invalid and cached.DoesExist(req) then continue for
+            needed.Push(u)
+        end for
+        if needed.Count() > 0 then ImageCachePrefetch(needed, true, true)
+    end if
+
+    ' Enrich a few in-window candidates to discover missing hero bg/logo.
+    if enrichCandidates.Count() > 1
+        for i = 0 to enrichCandidates.Count() - 2
+            for j = i + 1 to enrichCandidates.Count() - 1
+                pi = enrichCandidates[i].rowDist * 100 + enrichCandidates[i].colDist
+                pj = enrichCandidates[j].rowDist * 100 + enrichCandidates[j].colDist
+                if pj < pi
+                    tmp = enrichCandidates[i]
+                    enrichCandidates[i] = enrichCandidates[j]
+                    enrichCandidates[j] = tmp
+                end if
+            end for
+        end for
+    end if
+    PrefetchNeighborHeroMeta(enrichCandidates)
+end sub
+
+' Compatibility wrapper (if needed by callers).
+sub HomePrefetchHeroWindow(rowIndex as integer, itemIndex as integer)
+    HomeCommitPrefetchWindow(rowIndex, itemIndex)
+end sub
+
+' Classify settled focus vs committed window per axis and commit hero prefetch window.
+' Vertical: initial [0,1,2]; sequential forward keeps 2 ahead in vDir; discontinuous => ±1.
+' Horizontal: initial forward buffer around first item; sequential forward preserves/extends
+' hExtent buffer in hDir; discontinuous => ±1 local around focus plus forward buffer in hDir.
+sub HomeCommitPrefetchWindow(rowIndex as integer, itemIndex as integer, forceExecute = false as boolean)
+    if m.gridRows = invalid or m.gridRows.Count() = 0 then return
+    rowIndex = HomeClampRail(rowIndex)
+    itemIndex = HomeClampCol(itemIndex, rowIndex)
+
+    prevFocusR = m.homeCommittedFocusRow
+    prevFocusC = m.homeCommittedFocusCol
+    if prevFocusR = invalid then prevFocusR = -1
+    if prevFocusC = invalid then prevFocusC = -1
+    prevVDir = m.homeCommittedVDir
+    prevHDir = m.homeCommittedHDir
+    prevVMode = StringOf(m.homeCommittedVMode)
+    prevHMode = StringOf(m.homeCommittedHMode)
+    prevHExtent = m.homeCommittedHExtent
+    if prevVDir = 0 then prevVDir = 1
+    if prevHDir = 0 then prevHDir = 1
+    if prevHExtent = invalid or prevHExtent < 1 then prevHExtent = 6
+    prevRails = m.homeCommittedRails
+    if prevRails = invalid then prevRails = []
+    prevCols = m.homeCommittedCols
+    if prevCols = invalid then prevCols = []
+
+    curVDir = m.homeVDir
+    curHDir = m.homeHDir
+    curHExtent = m.homeHExtent
+    if curVDir = 0 then curVDir = 1
+    if curHDir = 0 then curHDir = 1
+    if curHExtent = invalid or curHExtent < 6 then curHExtent = 6
+
+    targetVMode = "forward"
+    targetHMode = "forward"
+    targetVDir = curVDir
+    targetHDir = curHDir
+    targetHExtent = curHExtent
+    rails = []
+    cols = []
+
+    if prevFocusR < 0 or prevFocusC < 0 or (prevVMode = "" and prevHMode = "")
+        ' Initial: first load lands on first tile/row, no previous committed window.
+        targetVDir = 1
+        targetHDir = 1
+        targetHExtent = curHExtent
+        if targetHExtent < 6 then targetHExtent = 6
+        targetVMode = "forward"
+        targetHMode = "forward"
+        rails = HomeForwardRails(rowIndex, targetVDir)
+        cols = HomeForwardCols(itemIndex, targetHDir, targetHExtent)
+    else
+        deltaR = rowIndex - prevFocusR
+        deltaC = itemIndex - prevFocusC
+
+        ' Vertical classification
+        if deltaR = 0
+            targetVMode = prevVMode
+            if targetVMode = "" then targetVMode = "forward"
+            targetVDir = prevVDir
+            rails = prevRails
+            if rails = invalid or rails.Count() = 0
+                if targetVMode = "symmetric"
+                    rails = HomeSymmetricRails(rowIndex)
+                else
+                    rails = HomeForwardRails(rowIndex, targetVDir)
+                end if
+            end if
+        else
+            vMoveDir = 1
+            if deltaR < 0 then vMoveDir = -1
+            vSequential = false
+            if prevVMode = "symmetric"
+                if Abs(deltaR) = 1 then vSequential = true
+            else
+                if vMoveDir = prevVDir
+                    stepUnits = deltaR * prevVDir
+                    inPrev = HomeRailInList(prevRails, rowIndex)
+                    if inPrev or (stepUnits >= 1 and stepUnits <= 3)
+                        vSequential = true
+                    end if
+                end if
+            end if
+            if vSequential
+                targetVMode = "forward"
+                targetVDir = vMoveDir
+                rails = HomeForwardRails(rowIndex, targetVDir)
+            else
+                targetVMode = "symmetric"
+                targetVDir = vMoveDir
+                rails = HomeSymmetricRails(rowIndex)
+            end if
+        end if
+
+        ' Horizontal classification
+        if deltaC = 0
+            targetHMode = prevHMode
+            if targetHMode = "" then targetHMode = "forward"
+            targetHDir = prevHDir
+            targetHExtent = prevHExtent
+            cols = prevCols
+            if cols = invalid or cols.Count() = 0
+                if targetHMode = "symmetric"
+                    cols = HomeSymmetricCols(itemIndex, targetHDir, targetHExtent)
+                else
+                    cols = HomeForwardCols(itemIndex, targetHDir, targetHExtent)
+                end if
+            end if
+        else
+            hMoveDir = 1
+            if deltaC < 0 then hMoveDir = -1
+            hSequential = false
+            if prevHMode = "symmetric"
+                if Abs(deltaC) = 1 then hSequential = true
+            else
+                if hMoveDir = prevHDir
+                    stepUnits = deltaC * prevHDir
+                    inPrev = HomeColInList(prevCols, itemIndex)
+                    ' Continuous if within committed horizontal window or <=1 step beyond
+                    ' its forward edge (based on committed hExtent).
+                    if inPrev or (stepUnits >= 1 and stepUnits <= prevHExtent)
+                        hSequential = true
+                    end if
+                end if
+            end if
+            if hSequential
+                targetHMode = "forward"
+                targetHDir = hMoveDir
+                targetHExtent = curHExtent ' preserve/extend per-move semantics
+                if targetHExtent < 6 then targetHExtent = 6
+                cols = HomeForwardCols(itemIndex, targetHDir, targetHExtent)
+            else
+                targetHMode = "symmetric"
+                targetHDir = hMoveDir
+                targetHExtent = curHExtent
+                if targetHExtent < 6 then targetHExtent = 6
+                cols = HomeSymmetricCols(itemIndex, targetHDir, targetHExtent)
+            end if
+        end if
+    end if
+
+    if rails = invalid or rails.Count() = 0 then rails = HomeForwardRails(rowIndex, targetVDir)
+    if cols = invalid or cols.Count() = 0 then cols = HomeForwardCols(itemIndex, targetHDir, targetHExtent)
+
+    ' No-op if committed window unchanged.
+    if (not forceExecute) and prevFocusR >= 0 and prevFocusC >= 0 and (prevVMode <> "" or prevHMode <> "")
+        if rowIndex = prevFocusR and itemIndex = prevFocusC and targetVMode = prevVMode and targetHMode = prevHMode and targetVDir = prevVDir and targetHDir = prevHDir and targetHExtent = prevHExtent and HomeListsEqual(rails, prevRails) and HomeListsEqual(cols, prevCols)
+            return
+        end if
+        if HomeListsEqual(rails, prevRails) and HomeListsEqual(cols, prevCols) and targetVMode = prevVMode and targetHMode = prevHMode and targetVDir = prevVDir and targetHDir = prevHDir and targetHExtent = prevHExtent
+            m.homeCommittedFocusRow = rowIndex
+            m.homeCommittedFocusCol = itemIndex
+            m.homeCommittedVDir = targetVDir
+            m.homeCommittedHDir = targetHDir
+            m.homeCommittedVMode = targetVMode
+            m.homeCommittedHMode = targetHMode
+            m.homeCommittedHExtent = targetHExtent
+            m.homeCommittedRails = rails
+            m.homeCommittedCols = cols
+            return
+        end if
+    end if
+
+    m.homeCommittedFocusRow = rowIndex
+    m.homeCommittedFocusCol = itemIndex
+    m.homeCommittedVDir = targetVDir
+    m.homeCommittedHDir = targetHDir
+    m.homeCommittedVMode = targetVMode
+    m.homeCommittedHMode = targetHMode
+    m.homeCommittedHExtent = targetHExtent
+    m.homeCommittedRails = rails
+    m.homeCommittedCols = cols
+
+    HomePrefetchHeroWindowByTarget(rails, cols, rowIndex, itemIndex)
+end sub
+
+sub HomeRefreshCommittedPrefetchWindow()
+    if m.homeCommittedFocusRow = invalid or m.homeCommittedFocusRow < 0 then return
+    if m.homeCommittedFocusCol = invalid or m.homeCommittedFocusCol < 0 then return
+    rails = m.homeCommittedRails
+    cols = m.homeCommittedCols
+    if rails = invalid or cols = invalid then return
+    ' Re-execute prefetch/enrichment for current committed window (e.g. when rows
+    ' or items become available inside it during streaming loads).
+    HomePrefetchHeroWindowByTarget(rails, cols, m.homeCommittedFocusRow, m.homeCommittedFocusCol)
+end sub
+
+
 sub onHeroPrefetchDelayFire()
     if m.heroFocusKey = "" or m.stores = invalid then return
     position = m.catalog.rowItemFocused
@@ -475,8 +1002,8 @@ sub onHeroPrefetchDelayFire()
     itemIndex = position[1]
     if HomeHeroMetaKeyAt(rowIndex, itemIndex) <> m.heroFocusKey then return
 
-    candidates = HeroPrefetchCandidates(rowIndex, itemIndex)
-    PrefetchNeighborHeroMeta(candidates)
+    ' Settle-committed hero prefetch window (sequential forward vs discontinuous ±1).
+    HomeCommitPrefetchWindow(rowIndex, itemIndex)
 end sub
 
 function HomeHeroMetaKeyAt(rowIndex as integer, itemIndex as integer) as string
@@ -487,28 +1014,33 @@ function HomeHeroMetaKeyAt(rowIndex as integer, itemIndex as integer) as string
 end function
 
 function HeroPrefetchCandidates(rowIndex as integer, itemIndex as integer) as object
+    ' Directional candidate items for async hero-meta enrichment: current rail
+    ' horizontal window only (focused column + ahead in hDir), bounded.
     candidates = []
     if m.gridRows = invalid or rowIndex < 0 or rowIndex >= m.gridRows.Count() then return candidates
     row = m.gridRows[rowIndex]
     metas = row.metas
     if metas = invalid then return candidates
-
-    offsets = [-1, 1]
-    for each offset in offsets
-        idx = itemIndex + offset
-        if idx >= 0 and idx < metas.Count()
-            meta = metas[idx]
-            key = HomeHeroMetaKey(meta)
-            if key <> ""
-                candidates.Push({
-                    row: rowIndex
-                    item: idx
-                    meta: meta
-                    key: key
-                    source: row.source
-                })
-            end if
-        end if
+    hDir = m.homeHDir
+    if hDir = 0 then hDir = 1
+    extent = m.homeHExtent
+    if extent = invalid or extent < 3 then extent = 6
+    for offset = 1 to extent - 1
+        idx = itemIndex + (offset * hDir)
+        if idx < 0 or idx >= metas.Count() then continue for
+        meta = metas[idx]
+        if meta = invalid or (meta.seeMore <> invalid and meta.seeMore = true) then continue for
+        key = HomeHeroMetaKey(meta)
+        if key = "" then continue for
+        candidates.Push({
+            row: rowIndex
+            item: idx
+            meta: meta
+            key: key
+            source: row.source
+            addonAddress: StringOf(row.addonAddress)
+            rawType: StringOf(row.metaType)
+        })
     end for
     return candidates
 end function
@@ -517,7 +1049,6 @@ sub PrefetchNeighborHeroMeta(candidates as object)
     if candidates = invalid or m.stores = invalid then return
     for each candidate in candidates
         if m.heroPrefetchTasks.Count() >= 2 then exit for
-        if candidate.source <> "library" then continue for
         if candidate.key = "" or candidate.key = m.heroFocusKey then continue for
         if m.heroMetaCache <> invalid and m.heroMetaCache.DoesExist(candidate.key) then continue for
         if m.heroPrefetchKeys <> invalid and m.heroPrefetchKeys.DoesExist(candidate.key) then continue for
@@ -526,14 +1057,23 @@ sub PrefetchNeighborHeroMeta(candidates as object)
         if HeroTryFillFromSharedCache(candidate) then continue for
         if not HeroCandidateNeedsEnrichment(candidate.meta) then continue for
 
-        address = MetaAddress()
-        if address = "" then continue for
-        metaAddresses = [address]
-        if m.stores <> invalid then metaAddresses = m.stores.addons.callFunc("AddonsMetaAddresses", candidate.meta.type, candidate.meta.id, address)
+        address = ""
+        if candidate.source = "library"
+            address = MetaAddress()
+            if address = "" then continue for
+            metaAddresses = [address]
+            if m.stores <> invalid then metaAddresses = m.stores.addons.callFunc("AddonsMetaAddresses", candidate.meta.type, candidate.meta.id, address)
+        else
+            address = StringOf(candidate.addonAddress)
+            if address = "" then continue for
+            metaAddresses = [address]
+        end if
+        metaType = StringOf(candidate.meta.type)
+        if metaType = "" then metaType = StringOf(candidate.rawType)
         task = AsyncTask_Launch(m.top, "MetaLoaderTask", "onHeroPrefetchLoaded", {
             addonAddress: address
             candidateAddresses: metaAddresses
-            metaType: candidate.meta.type
+            metaType: metaType
             metaId: candidate.meta.id
         }, "homeHeroPrefetch")
         if task = invalid then continue for
@@ -560,6 +1100,11 @@ function HeroTryFillFromSharedCache(candidate as object) as boolean
     display = m.stores.episodes.callFunc("EpisodesDisplayMeta", full)
     m.heroMetaCache[candidate.key] = display
     StoreHeroDisplayMeta(candidate.row, candidate.item, candidate.key, display)
+    ' Enriched neighbor meta now carries hero art URLs — prefetch them (hero only).
+    urls = []
+    if display.background <> invalid and display.background <> "" then urls.Push(StringOf(display.background))
+    if display.logo <> invalid and display.logo <> "" then urls.Push(StringOf(display.logo))
+    if urls.Count() > 0 then ImageCachePrefetch(urls, true)
     return true
 end function
 
@@ -616,8 +1161,19 @@ sub onHeroPrefetchLoaded(event as object)
     m.heroMetaCache[completed.key] = display
     StoreHeroDisplayMeta(completed.row, completed.item, completed.key, display)
 
+    ' Hero art URLs for this neighbor are now known — prefetch them (hero only).
+    urls = []
+    if display.background <> invalid and display.background <> "" then urls.Push(StringOf(display.background))
+    if display.logo <> invalid and display.logo <> "" then urls.Push(StringOf(display.logo))
+    if urls.Count() > 0 then ImageCachePrefetch(urls, true)
+
     if completed.key = m.heroFocusKey
-        RenderHomeHero(display)
+        sig = HomeHeroRenderSig(display)
+        if m.heroRenderedKey <> completed.key or m.heroRenderedSig <> sig
+            RenderHomeHero(display)
+            m.heroRenderedKey = completed.key
+            m.heroRenderedSig = sig
+        end if
     end if
 
 end sub
@@ -760,17 +1316,26 @@ end sub
 sub PaintTileFields(item as object, meta as object, fallbackGlyph as dynamic)
     name = meta.name
     if name = invalid then name = ""
-    item.title = name
+    if item.title <> name then item.title = name
+
     poster = meta.poster
     if poster = invalid then poster = ""
-    item.hdPosterUrl = poster
-    item.progress = 0
-    if meta.progress <> invalid and meta.progress > 0 then item.progress = meta.progress
+    ' Store the original URL; the tile resolves at display time so a cache-hit
+    ' flip (remote -> tmp) can be recognized without reloading.
+    if item.hdPosterUrl <> poster then item.hdPosterUrl = poster
+
+    progress = 0.0
+    if meta.progress <> invalid and meta.progress > 0 then progress = meta.progress
+    if item.progress <> progress then item.progress = progress
+
     glyph = meta.watchedGlyph
     if glyph = invalid then glyph = fallbackGlyph
     if glyph = invalid then glyph = ""
-    item.watchedGlyph = glyph
-    if m.posterReloadNonce <> invalid then item.reloadNonce = m.posterReloadNonce
+    if item.watchedGlyph <> glyph then item.watchedGlyph = glyph
+
+    if m.posterReloadNonce <> invalid and item.reloadNonce <> m.posterReloadNonce
+        item.reloadNonce = m.posterReloadNonce
+    end if
 end sub
 
 ' The top row when the user has watched something: one tile per local
@@ -931,6 +1496,11 @@ function OnEnter(params as object) as void
         m.catalog.SetFocus(true)
     end if
     if m.catalog.rowItemFocused <> invalid then UpdateHomeHero(m.catalog.rowItemFocused)
+    ' Ensure committed prefetch window exists promptly for current focus.
+    if m.homeCommittedFocusRow < 0 and m.catalog.rowItemFocused <> invalid
+        focusPos = m.catalog.rowItemFocused
+        if focusPos <> invalid and focusPos.Count() >= 2 then HomeCommitPrefetchWindow(focusPos[0], focusPos[1])
+    end if
 end function
 
 function OnExit() as void
@@ -952,7 +1522,19 @@ sub BlurFocus()
     CollapseRail()
     CancelHeroMetaRequest()
     CancelHeroPrefetch()
+    ' Reset committed prefetch window so next focus/enter recomputes cleanly.
+    m.homeCommittedFocusRow = -1
+    m.homeCommittedFocusCol = -1
+    m.homeCommittedVDir = 1
+    m.homeCommittedHDir = 1
+    m.homeCommittedVMode = ""
+    m.homeCommittedHMode = ""
+    m.homeCommittedHExtent = 6
+    m.homeCommittedRails = []
+    m.homeCommittedCols = []
     if m.hero <> invalid then m.hero.callFunc("Clear")
+    m.heroRenderedKey = ""
+    m.heroRenderedSig = ""
     CancelOpen()
 end sub
 

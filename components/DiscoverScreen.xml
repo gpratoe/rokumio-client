@@ -14,6 +14,8 @@
 
     <script type="text/brightscript" uri="pkg:/components/DiscoverScreen.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
+    <script type="text/brightscript" uri="pkg:/source/util/ImageProxy.brs" />
+    <script type="text/brightscript" uri="pkg:/source/util/ImageCache.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/HomeCatalogs.brs" />
     <script type="text/brightscript" uri="pkg:/source/core/AsyncTask.bs" />
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
@@ -22,6 +24,7 @@
     <children>
         <Rectangle id="discoverBg" width="1920" height="1080" color="0x0" />
         <Timer id="discoverRetryTimer" duration="2.0" repeat="false" />
+        <Timer id="discoverPrefetchSettle" duration="0.18" repeat="false" />
         <BrowseHero id="hero" />
 
         <Label
