@@ -169,19 +169,21 @@ sub Test_LibrarySync_StremioLibraryKeepsEveryItem()
 end sub
 
 sub Test_LibrarySync_VideoIdParsing()
-    Harness_Suite("video id parsing: movie, series and unparsable")
+    Harness_Suite("video id parsing: movie, series and opaque ids")
     items = []
-    items.Push(LibraryItemFixture("tt3000001", "series", "Five Parter", "2024-06-02T00:00:00Z", { timeOffset: 1000, videoId: "tt3000001:5:2" }))     ' 3 parts -> series
-    items.Push(LibraryItemFixture("tt3000002", "movie", "Two Parter", "2024-06-03T00:00:00Z", { timeOffset: 1000, videoId: "tt3000002:1" }))         ' 2 parts -> unparsable, dropped
+    items.Push(LibraryItemFixture("tt3000001", "series", "Five Parter", "2024-06-02T00:00:00Z", { timeOffset: 1000, videoId: "tt3000001:5:2" }))     ' trailing ordinals -> series
+    items.Push(LibraryItemFixture("tt3000002", "movie", "Two Parter", "2024-06-03T00:00:00Z", { timeOffset: 1000, videoId: "tt3000002:1" }))         ' 2 parts -> opaque id, kept
     items.Push(LibraryItemFixture("tt3000003", "movie", "Bare Id", "2024-06-04T00:00:00Z", { timeOffset: 1000, videoId: "tt3000003" }))              ' 1 part -> movie
     store = LibraryStore(MockRegistry(), "stremio")
     store.SyncFromStremio(items)
 
     cw = store.ContinueWatching()
-    Harness_Equal(cw.Count(), 2, "unparsable video id dropped from cw")
+    Harness_Equal(cw.Count(), 3, "an opaque id with a colon is not dropped from cw")
     Harness_Equal(cw[0].videoId, "tt3000003", "bare id movie entry kept")
-    Harness_Equal(cw[1].videoId, "tt3000001:5:2", "series entry kept")
-    Harness_Equal(store.StremioLibraryItems().Count(), 3, "dropped item still in the full library")
+    Harness_Equal(cw[1].videoId, "tt3000002:1", "opaque id entry kept")
+    Harness_Equal(cw[2].videoId, "tt3000001:5:2", "series entry kept")
+    Harness_Equal(cw[1].season, 0, "opaque id has no season")
+    Harness_Equal(store.StremioLibraryItems().Count(), 3, "all items still in the full library")
 end sub
 
 sub Test_LibrarySync_PrunesPerMeta()

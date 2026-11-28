@@ -85,9 +85,10 @@ class StremioLibraryCodec
         if parsed <> invalid
             season = parsed.season
             episode = parsed.episode
-        else if Instr(1, videoId, ":") > 0
-            return invalid
         end if
+        ' An unparsed id is still usable as an opaque id: Stremio prefixes such as
+        ' yt_id:... and faya:... contain colons without being episode ids, so a
+        ' colon alone must not drop the item from continue watching/library.
 
         mtime = item._mtime
         if mtime = invalid then mtime = ""

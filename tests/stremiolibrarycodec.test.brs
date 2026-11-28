@@ -71,6 +71,21 @@ sub Test_StremioLibraryCodec_ClassifiesItems()
     Harness_Ok(not movie.cw, "no position means not continue watching")
     Harness_Ok(movie.saved, "movie is saved")
 
+    ' A prefixed series id can carry colons without being an episode id, and a
+    ' prefixed episode id parses its ordinals from the right.
+    prefixedMovie = codec.ParseLibraryItem(CodecItemFixture("faya:aIRdTO", { type: "movie" }))
+    Harness_Ok(prefixedMovie <> invalid, "a prefixed bare movie id parses")
+    Harness_Equal(prefixedMovie.videoId, "faya:aIRdTO", "prefixed bare id travels through")
+    Harness_Equal(prefixedMovie.season, 0, "prefixed bare id has no season")
+
+    prefixedEpisode = codec.ParseLibraryItem(CodecItemFixture("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", {
+        type: "series"
+        videoId: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3"
+    }))
+    Harness_Ok(prefixedEpisode <> invalid, "a prefixed episode id parses")
+    Harness_Equal(prefixedEpisode.season, 2, "prefixed episode season decoded")
+    Harness_Equal(prefixedEpisode.episode, 3, "prefixed episode number decoded")
+
     ' The posterShape rides along verbatim for the Library screen's per-row sizing.
     shaped = codec.ParseLibraryItem(CodecItemFixture("tt7", { type: "movie", posterShape: "landscape" }))
     Harness_Equal(shaped.posterShape, "landscape", "landscape posterShape travels through")
@@ -79,16 +94,18 @@ sub Test_StremioLibraryCodec_ClassifiesItems()
 end sub
 
 sub Test_StremioLibraryCodec_RejectsInvalidItems()
-    Harness_Suite("ParseLibraryItem rejects invalid and unresolvable items")
+    Harness_Suite("ParseLibraryItem rejects invalid items and keeps opaque ids")
     codec = StremioLibraryCodec()
     Harness_Equal(codec.ParseLibraryItem(invalid), invalid, "invalid input yields invalid")
     Harness_Equal(codec.ParseLibraryItem("not an item"), invalid, "non-AA input yields invalid")
     noId = CodecItemFixture("tt1:1:1")
     noId._id = ""
     Harness_Equal(codec.ParseLibraryItem(noId), invalid, "empty meta id yields invalid")
-    twoPart = CodecItemFixture("tt2", { videoId: "tt2:5" })
-    item = codec.ParseLibraryItem(twoPart)
-    Harness_Equal(item, invalid, "video id with a malformed part count yields invalid")
+    opaque = CodecItemFixture("kitsu:42", { videoId: "kitsu:42" })
+    item = codec.ParseLibraryItem(opaque)
+    Harness_Ok(item <> invalid, "a colon-bearing opaque id is not malformed")
+    Harness_Equal(item.videoId, "kitsu:42", "opaque id travels through")
+    Harness_Equal(item.season, 0, "opaque id has no season")
 end sub
 
 sub Test_StremioLibraryCodec_BuildWatchStateMerges()

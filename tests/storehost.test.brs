@@ -132,8 +132,10 @@ sub Test_StoreHost_EpisodesIdAdapters_TolerateInvalid()
     Harness_Equal(EpisodesResolveVideoId("ttQW", 1, invalid), "", "invalid episode resolves no video, no crash")
     Harness_Equal(EpisodesResolveVideoId("ttQW", invalid, 2), "", "invalid season resolves no video, no crash")
     Harness_Equal(EpisodesResolveVideoId("ttQW", invalid, invalid), "", "invalid season and episode resolve no video, no crash")
+    Harness_Equal(EpisodesResolveVideoId("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", 2, 3), "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3", "a prefixed series id still builds a canonical episode id")
 
     Harness_Equal(EpisodesEpisodeVideoId("ttQW", { id: "ttQW:3:4", season: 3, episode: 4 }), "ttQW:3:4", "episode helper prefers the video's own id")
+    Harness_Equal(EpisodesEpisodeVideoId("faya:aIRdTO", { id: "faya:aIRdTO:1:4" }), "faya:aIRdTO:1:4", "a prefixed video id is kept whole")
     Harness_Equal(EpisodesEpisodeVideoId("ttQW", { season: 1, episode: 2 }), "ttQW:1:2", "episode helper falls back to valid season/episode")
     Harness_Equal(EpisodesEpisodeVideoId("ttQW", { season: 1, episode: invalid }), "", "episode helper returns empty when episode is unresolvable")
 
@@ -144,6 +146,8 @@ sub Test_StoreHost_EpisodesIdAdapters_TolerateInvalid()
 
     playable = EpisodesFirstPlayableEpisodeSelection("ttQW", { videos: [{ season: 1, episode: invalid }, { id: "ttQW:1:2", season: 1, episode: 2 }] })
     Harness_Ok(playable <> invalid and playable.videoId = "ttQW:1:2", "first playable selection skips malformed leading videos")
+    prefixedPlayable = EpisodesFirstPlayableEpisodeSelection("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", { videos: [{ id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" }] })
+    Harness_Ok(prefixedPlayable <> invalid and prefixedPlayable.season = 2 and prefixedPlayable.episode = 3, "first playable selection recovers prefixed id ordinals")
     Harness_Ok(EpisodesFirstPlayableEpisodeSelection("ttQW", { videos: [{ season: 1, episode: invalid }] }) = invalid, "no playable selection when every video is malformed")
 
     Harness_Ok(EpisodesSeriesData(invalid, { videos: [] }) <> invalid, "no id: SeriesData answers the empty shape, no crash")

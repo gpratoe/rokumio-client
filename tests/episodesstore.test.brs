@@ -318,6 +318,15 @@ sub Test_Episodes_ResolveEpisodeSelection_RecoversOrdinals()
     fallback = store.ResolveEpisodeSelection("tt1234567", { season: 2, episode: 5 })
     Harness_Ok(fallback <> invalid and fallback.videoId = "tt1234567:2:5" and fallback.season = 2 and fallback.episode = 5, "builds id and keeps ordinals when fields are valid")
 
+    yt = store.ResolveEpisodeSelection("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" })
+    Harness_Ok(yt <> invalid and yt.videoId = "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" and yt.season = 2 and yt.episode = 3, "recovers ordinals from a prefixed youtube id")
+
+    faya = store.ResolveEpisodeSelection("faya:aIRdTO", { id: "faya:aIRdTO:1:4" })
+    Harness_Ok(faya <> invalid and faya.videoId = "faya:aIRdTO:1:4" and faya.season = 1 and faya.episode = 4, "recovers ordinals from a prefixed faya id")
+
+    textOrdinals = store.ResolveEpisodeSelection("tt1234567", { season: "2", episode: "9" })
+    Harness_Ok(textOrdinals <> invalid and textOrdinals.videoId = "tt1234567:2:9", "digit-only ordinal text still resolves")
+
     Harness_Ok(store.ResolveEpisodeSelection("tt1234567", { season: 2, episode: invalid }) = invalid, "unresolvable episode yields no selection")
 end sub
 
@@ -333,6 +342,15 @@ sub Test_Episodes_FirstPlayableEpisodeSelection_SkipsMalformed()
     }
     sel = store.FirstPlayableEpisodeSelection("tt1234567", meta)
     Harness_Ok(sel <> invalid and sel.videoId = "tt1234567:1:2" and sel.episode = 2, "skips malformed leading video and returns first playable selection")
+
+    prefixed = {
+        videos: [
+            { season: 1, episode: invalid }
+            { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" }
+        ]
+    }
+    ytSel = store.FirstPlayableEpisodeSelection("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", prefixed)
+    Harness_Ok(ytSel <> invalid and ytSel.videoId = "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" and ytSel.season = 2, "a prefixed id-only episode is playable")
 
     badOnly = { videos: [{ season: 1, episode: invalid }, { season: invalid, episode: 1 }] }
     Harness_Ok(store.FirstPlayableEpisodeSelection("tt1234567", badOnly) = invalid, "returns invalid when no episode is addressable")
@@ -358,5 +376,12 @@ sub Test_Episodes_OrderedIdsSkipMalformedEpisodes()
     data = store.SeriesData("tt1234567", meta)
     Harness_Equal(data.orderedVideoIds.Count(), 2, "series data ordered ids skip malformed episodes")
     Harness_Equal(data.runs[0].episodes.Count(), 3, "display grouping still keeps the original episode entries")
+
+    prefixedMeta = {
+        id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA"
+        type: "series"
+        videos: [{ season: 1, episode: 2 }]
+    }
+    Harness_Equal(store.OrderedVideoIds("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", prefixedMeta)[0], "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:2", "ordered ids keep prefixed series ids whole")
 end sub
 

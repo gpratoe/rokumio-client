@@ -428,6 +428,8 @@ sub Test_Addons_MatchesIdPrefixes()
     Harness_Ok(addons.MatchesIdPrefixes(invalid, "tt1254207"), "absent prefixes accept any id")
     Harness_Ok(addons.MatchesIdPrefixes(["tt", "kitsu"], "tt1254207"), "tt id matched")
     Harness_Ok(addons.MatchesIdPrefixes(["tt", "kitsu"], "kitsu:42"), "kitsu id matched")
+    Harness_Ok(addons.MatchesIdPrefixes(["yt_id"], "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:2"), "prefixed youtube episode id matched")
+    Harness_Ok(addons.MatchesIdPrefixes(["faya"], "faya:aIRdTO:2:3"), "prefixed faya episode id matched")
     Harness_Ok(not addons.MatchesIdPrefixes(["tt", "kitsu"], "yt_id:abc"), "unlisted prefix refused")
     Harness_Ok(not addons.MatchesIdPrefixes(["tt"], ""), "empty id matches no prefix")
     Harness_Ok(not addons.MatchesIdPrefixes([], "tt1"), "present-empty prefixes match nothing")
@@ -448,6 +450,14 @@ sub Test_Addons_SupportsResource()
     Harness_Ok(addons.SupportsResource(torrentio, globalTypes, invalid, "stream", "movie", "kitsu:42"), "kitsu movie matched")
     Harness_Ok(not addons.SupportsResource(torrentio, globalTypes, invalid, "stream", "channel", "cnn1"), "channel never asked (types)")
     Harness_Ok(not addons.SupportsResource(torrentio, globalTypes, invalid, "stream", "movie", "yt_id:abc"), "foreign id prefix never asked")
+
+    ' Prefix matching reads from the left of the FULL video id, so a colon inside
+    ' the opaque series id is not confused with the episode ordinal separators.
+    youtube = [{ name: "stream", short: false, types: ["series"], idPrefixes: ["yt_id"] }]
+    Harness_Ok(addons.SupportsResource(youtube, globalTypes, invalid, "stream", "series", "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:2"), "youtube prefix serves its episode")
+    Harness_Ok(not addons.SupportsResource(torrentio, globalTypes, invalid, "stream", "series", "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:2"), "tt/kitsu addon is not asked for a youtube episode")
+    faya = [{ name: "stream", short: false, types: ["series"], idPrefixes: ["faya"] }]
+    Harness_Ok(addons.SupportsResource(faya, globalTypes, invalid, "stream", "series", "faya:aIRdTO:2:3"), "faya prefix serves its episode")
     Harness_Ok(not addons.SupportsResource(torrentio, globalTypes, invalid, "meta", "movie", "tt1"), "other resource name never matched")
 
     ' Full resource with no idPrefixes: any id, but its own types still apply.

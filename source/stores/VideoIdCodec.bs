@@ -5,9 +5,11 @@
 ' build, and StremioLibraryCodec's ParseLibraryItem split); a format change
 ' touched in one and missed in another would silently desync the ids a series'
 ' ordered episode list builds from the ids watched-state queries and decodes.
-' This class is the one home: Build constructs a 3-part id, Parse reads one back
-' (returning invalid for anything that is not exactly 3 parts — callers
-' distinguish a bare movie id from a malformed one with a colon check).
+' This class is the one home: Build appends ":season:episode" to an opaque series
+' id, and Parse reads those last two parts back. The series id itself may contain
+' colons (yt_id:..., faya:...), so the split is from the right, not a fixed
+' three-part shape. A bare id with no trailing integer ordinals is not an episode
+' id; callers keep it as-is instead of treating a prefix as malformed.
 '
 ' Pure string logic, no Roku APIs, so it behaves identically in the interpreter
 ' test harness and on a device. Constructed under MainScene scope wherever a
@@ -21,7 +23,8 @@ class VideoIdCodec
     ' "{seriesId}:{season}:{episode}" for a valid series episode identity.
     ' Tolerant by design: add-on meta is untrusted, so missing/invalid
     ' seriesId/season/episode degrades to "" instead of throwing at a typed
-    ' parameter boundary or on .ToStr(). Season/episode must be integer values.
+    ' parameter boundary or on .ToStr(). The series id is opaque and may contain
+    ' colons; only the appended season/episode are typed integers.
     function Build(seriesId as dynamic, season as dynamic, episode as dynamic) as string
         id = m.AsSeriesId(seriesId)
         s = m.AsEpisodeInt(season)
@@ -30,17 +33,22 @@ class VideoIdCodec
         return id + ":" + s.ToStr() + ":" + e.ToStr()
     end function
 
-    ' { season, episode } for a well-formed 3-part episode id, invalid for
-    ' anything else — a bare movie id has one part, and every malformed count
-    ' (2, 4, …) also reads as invalid. The movie-vs-junk distinction is the
-    ' caller's: after Parse returns invalid, a colon in the id means malformed.
+    ' { season, episode } for an episode id, invalid when the id does not end in
+    ' integer ordinals. The split is from the right because Stremio ids are
+    ' opaque: "yt_id:UC...:2:3" and "faya:abc:1:4" are the same shape as the
+    ' classic "tt1234567:1:1", just with a longer series id. A bare id such as
+    ' "tt5" or "yt_id:UC..." is not an episode id; callers keep those ids whole.
     function Parse(videoId as dynamic) as dynamic
         if GetInterface(videoId, "ifString") = invalid then return invalid
         parts = videoId.Split(":")
-        if parts.Count() <> 3 then return invalid
+        last = parts.Count() - 1
+        if last < 2 then return invalid
+        seasonText = parts[last - 1]
+        episodeText = parts[last]
+        if not m.IsIntegerText(seasonText) or not m.IsIntegerText(episodeText) then return invalid
         return {
-            season: parts[1].ToInt()
-            episode: parts[2].ToInt()
+            season: seasonText.ToInt()
+            episode: episodeText.ToInt()
         }
     end function
 
@@ -87,7 +95,21 @@ class VideoIdCodec
     function AsEpisodeInt(value as dynamic) as dynamic
         if value = invalid then return invalid
         if GetInterface(value, "ifInt") <> invalid then return value
+        ' Add-ons outside Cinemeta sometimes ship ordinals as text. Accept only
+        ' digit-only text so "S1" and "1x02" stay unresolvable instead of being
+        ' coerced into a plausible-looking season 0.
+        if m.IsIntegerText(value) then return value.ToInt()
         return invalid
+    end function
+
+    function IsIntegerText(value as dynamic) as boolean
+        if GetInterface(value, "ifString") = invalid then return false
+        text = value
+        if text = "" then return false
+        for i = 0 to text.Len() - 1
+            if InStr(1, "0123456789", text.Mid(i, 1)) = 0 then return false
+        end for
+        return true
     end function
 
 end class
