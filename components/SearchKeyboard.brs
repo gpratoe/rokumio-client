@@ -74,7 +74,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
 
-    if key = "down" or key = "right"
+    if key = "right"
         m.pendingKey = key
         m.seqBefore = m.focusSeq
         if m.edgeTimer <> invalid
