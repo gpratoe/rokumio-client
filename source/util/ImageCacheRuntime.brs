@@ -86,9 +86,6 @@ sub ImageCacheApplyBudgetTier(state as object, tier as string, reason = "" as st
     if changed
         ImageCachePruneQueuesToCaps(state)
         ImageCacheTaskEvictIfNeeded(state)
-        why = StringOf(reason)
-        if why = "" then why = "update"
-        print "[imgcache] budget tier=" + budget.tier + " reason=" + why + " maxBytes=" + Int(state.maxBytes).ToStr() + " maxFiles=" + Int(state.maxFiles).ToStr() + " qHi=" + Int(state.maxQueueHi).ToStr() + " qLow=" + Int(state.maxQueueLow).ToStr() + " cached=" + state.entries.Count().ToStr() + " total=" + Int(state.totalBytes).ToStr()
     end if
 end sub
 
@@ -133,48 +130,6 @@ function ImageCacheReadMemoryLevel(state as object) as string
     return ImageCacheTierForMemoryLevel(level)
 end function
 
-function ImageCacheMemorySnapshot(state as object) as string
-    parts = []
-    if state = invalid
-        return "level=unknown"
-    end if
-    level = "unknown"
-    if state.memoryLevel <> invalid and StringOf(state.memoryLevel) <> ""
-        level = StringOf(state.memoryLevel)
-    else
-        level = ImageCacheReadMemoryLevel(state)
-    end if
-    parts.Push("level=" + level)
-    dev = state.deviceInfo
-    if dev <> invalid
-        try
-            raw = dev.GetGeneralMemoryLevel()
-            if raw <> invalid then parts.Push("general=" + LCase(StringOf(raw)))
-        catch e
-        end try
-        try
-            v = dev.GetChannelAvailableMemory()
-            if v <> invalid then parts.Push("channelAvail=" + StringOf(v))
-        catch e
-        end try
-        try
-            v = dev.GetChannelMemoryLimit()
-            if v <> invalid then parts.Push("channelLimit=" + StringOf(v))
-        catch e
-        end try
-        try
-            v = dev.GetMemoryLimitPercent()
-            if v <> invalid then parts.Push("limitPercent=" + StringOf(v))
-        catch e
-        end try
-    end if
-    parts.Push("tier=" + StringOf(state.pressureTier))
-    parts.Push("maxBytes=" + Int(state.maxBytes).ToStr())
-    parts.Push("cached=" + Int(state.entries.Count()).ToStr())
-    parts.Push("total=" + Int(state.totalBytes).ToStr())
-    return parts.Join(" ")
-end function
-
 sub ImageCacheEvaluateMemoryPressure(state as object, nowMs = invalid as dynamic, force = false as boolean, reason = "poll" as string)
     if state = invalid then return
     if nowMs = invalid then nowMs = ImageCacheNowMs()
@@ -183,14 +138,10 @@ sub ImageCacheEvaluateMemoryPressure(state as object, nowMs = invalid as dynamic
     end if
     if nowMs <> invalid then state.lastMemoryCheckMs = nowMs
 
-    prevLevel = StringOf(state.memoryLevel)
     levelTier = ImageCacheReadMemoryLevel(state)
     state.memoryLevel = levelTier
     current = StringOf(state.pressureTier)
     if current = "" then current = "normal"
-    if prevLevel <> levelTier
-        print "[imgcache] memory level change " + prevLevel + " -> " + levelTier + " " + ImageCacheMemorySnapshot(state)
-    end if
 
     if ImageCacheTierRank(levelTier) < ImageCacheTierRank(current)
         ' Pressure increased: shrink immediately.
@@ -273,9 +224,6 @@ sub ImageCacheInitMemoryMonitoring(state as object, port as object)
     level = ImageCacheReadMemoryLevel(state)
     state.memoryLevel = level
     state.lastMemoryCheckMs = ImageCacheNowMs()
-    events = "false"
-    if state.memoryEventsEnabled = true then events = "true"
-    print "[imgcache] memory init " + ImageCacheMemorySnapshot(state) + " events=" + events
     if ImageCacheTierRank(level) < ImageCacheTierRank(StringOf(state.pressureTier))
         state.normalStableSinceMs = -1
         ImageCacheApplyBudgetTier(state, level, "init-level:" + level)
@@ -293,13 +241,9 @@ sub ImageCacheHandleDeviceInfoEvent(state as object, msg as dynamic)
         info = invalid
     end try
     reason = "event"
-    detail = ""
     if info <> invalid and type(info) = "roAssociativeArray"
         if info.DoesExist("type") then reason = "event:" + LCase(StringOf(info.type))
-        if info.DoesExist("generalMemoryLevel") then detail = detail + " generalMemoryLevel=" + LCase(StringOf(info.generalMemoryLevel))
-        if info.DoesExist("level") then detail = detail + " level=" + LCase(StringOf(info.level))
     end if
-    print "[imgcache] memory event " + reason + detail + " " + ImageCacheMemorySnapshot(state)
     state.normalStableSinceMs = -1
     ImageCacheEvaluateMemoryPressure(state, ImageCacheNowMs(), true, reason)
 end sub
@@ -375,13 +319,6 @@ sub ImageCacheTaskOnEnqueue(state as object, urls as dynamic, highPriority = fal
         dropped = state.queue.Shift()
         if dropped <> invalid then state.queued.Delete(dropped)
     end while
-    if added > 0 or (highPriority and replaceHi)
-        label = "low"
-        if highPriority then label = "high"
-        suffix = ""
-        if highPriority and replaceHi then suffix = ", replace"
-        print "[imgcache] enqueued " + added.ToStr() + " (" + label + suffix + ", hi=" + state.queueHi.Count().ToStr() + " low=" + state.queue.Count().ToStr() + " cached=" + state.entries.Count().ToStr() + ")"
-    end if
 end sub
 
 sub ImageCacheTaskDrain(state as object, stopNode as object)
@@ -438,17 +375,9 @@ sub ImageCacheTaskFetchOne(state as object, requestUrl as dynamic, fromHi = fals
                 state.queued[url] = true
                 state.queueHi.Push(url)
             end if
-            code = 0
-            if res <> invalid and res.code <> invalid then code = Int(res.code)
-            print "[imgcache] retry " + retries.ToStr() + "/2 " + url + " code=" + code.ToStr()
         else
             state.failed[url] = true
             if state.retryCount <> invalid then state.retryCount.Delete(url)
-            code = 0
-            if res <> invalid and res.code <> invalid then code = Int(res.code)
-            reason = "failed"
-            if res <> invalid and res.transient = true then reason = "failed (transient)"
-            print "[imgcache] " + reason + " " + url + " code=" + code.ToStr()
         end if
         state.inflight.Delete(url)
         return
@@ -463,7 +392,6 @@ sub ImageCacheTaskFetchOne(state as object, requestUrl as dynamic, fromHi = fals
         if bytes <= 0 or bytes > state.maxFileBytes
             fs.Delete(tmpPath)
             state.failed[url] = true
-            print "[imgcache] skipped (size) " + url + " bytes=" + bytes.ToStr()
             state.inflight.Delete(url)
             return
         end if
@@ -475,7 +403,6 @@ sub ImageCacheTaskFetchOne(state as object, requestUrl as dynamic, fromHi = fals
             if fs.Exists(tmpPath) then fs.Delete(tmpPath)
             if copied <> true
                 state.failed[url] = true
-                print "[imgcache] failed (store) " + url
                 state.inflight.Delete(url)
                 return
             end if
@@ -483,7 +410,6 @@ sub ImageCacheTaskFetchOne(state as object, requestUrl as dynamic, fromHi = fals
     end if
 
     ImageCacheTaskRegister(state, url, path, bytes)
-    print "[imgcache] cached " + url + " bytes=" + Int(bytes).ToStr() + " (entries=" + state.entries.Count().ToStr() + " total=" + state.totalBytes.ToStr() + ")"
     ImageCacheTaskPublish(state)
     ImageCacheTaskEvictIfNeeded(state)
     state.inflight.Delete(url)
@@ -570,7 +496,6 @@ sub ImageCacheTaskEvictIfNeeded(state as object)
     end while
     if state.totalBytes < 0 then state.totalBytes = 0
     if evicted > 0
-        print "[imgcache] evicted " + evicted.ToStr() + " (entries=" + state.entries.Count().ToStr() + " total=" + state.totalBytes.ToStr() + ")"
         ImageCacheTaskPublish(state)
     end if
 end sub

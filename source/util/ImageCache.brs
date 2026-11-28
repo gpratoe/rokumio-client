@@ -99,7 +99,6 @@ function ResolveImageUri(uri as dynamic) as string
         cached = g.global.imageCacheTask.cached
     end if
     if cached <> invalid and requestUrl <> "" and cached.DoesExist(requestUrl)
-        print "[imgcache] hit " + requestUrl
         return ImageCachePathForRequestUrl(requestUrl)
     end if
     return requestUrl
@@ -138,11 +137,6 @@ sub ImageCachePrefetch(urls as dynamic, highPriority = false as boolean, replace
     list = urls
     if type(urls) <> "roArray" then list = [urls]
     if list.Count() = 0 then return
-    label = "low"
-    if highPriority then label = "high"
-    suffix = ""
-    if replaceHi and highPriority then suffix = ", replace"
-    print "[imgcache] prefetch requested " + list.Count().ToStr() + " (" + label + suffix + ")"
 
     ' Append to pending batches instead of replacing so rapid producers (e.g.
     ' per-item enrichment completions) don't overwrite each other before the
