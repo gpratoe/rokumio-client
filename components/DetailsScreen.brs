@@ -307,11 +307,13 @@ sub RenderHero(meta as object)
 end sub
 
 ' Search and Discover hand over slim catalog metas ({ id, type, name }) whose
-' hero fields are missing. Fetch the full Cinemeta record off the UI thread when
-' that is the case, then MergeMeta it into m.meta — the caller's non-empty
-' values stay put, the fetch only fills the blanks. Already-complete metas,
-' metas with nothing fetchable, and metas without an add-on to ask skip the trip
-' entirely.
+' hero fields are missing. Fetch the full record off the UI thread when that is
+' the case, then MergeMeta it into m.meta — the caller's non-empty values stay
+' put, the fetch only fills the blanks. A series can look complete for the hero
+' and still carry no addressable episode: that is the other half of the refresh
+' decision, and without it "Play S1E1" silently does nothing until EpisodesScreen
+' fetches the full meta by a different route. Cached playable episodes count as
+' already fetched; metas with nothing fetchable skip the trip entirely.
 sub MaybeRefreshMeta()
     if m.stores = invalid then return
     if m.meta = invalid or m.meta.id = invalid or m.meta.type = invalid then return
@@ -320,7 +322,14 @@ sub MaybeRefreshMeta()
 
     CancelMetaLoad()
 
-    if not m.stores.episodes.callFunc("EpisodesNeedsMetaFetch", m.meta) then return
+    needsFetch = m.stores.episodes.callFunc("EpisodesNeedsMetaFetch", m.meta)
+    if not needsFetch and StringOf(m.meta.type) = "series"
+        if m.stores.episodes.callFunc("EpisodesNeedsEpisodesMeta", m.meta)
+            full = m.stores.episodes.callFunc("EpisodesFullMeta", m.meta.type, m.meta.id)
+            if full = invalid or not m.stores.episodes.callFunc("EpisodesHasPlayableVideos", full) then needsFetch = true
+        end if
+    end if
+    if not needsFetch then return
 
     metaAddresses = m.stores.addons.callFunc("AddonsMetaAddresses", m.meta.type, m.meta.id, m.addonAddress)
     task = AsyncTask_Launch(m.top, "MetaLoaderTask", "onMetaLoaded", {
@@ -670,28 +679,32 @@ end sub
 
 sub PlayMedia()
     if m.meta = invalid or m.stores = invalid then return
-    metaType = ""
-    if m.meta.type <> invalid then metaType = m.meta.type
+    metaType = StringOf(m.meta.type)
     videoId = m.meta.id
     season = 1
     episode = 1
     if metaType = "movie"
         if videoId = invalid then return
     else
-        videos = invalid
-        if m.meta.videos <> invalid
-            videos = m.meta.videos
-        else
-            full = m.stores.episodes.callFunc("EpisodesFullMeta", m.meta.type, m.meta.id)
-            if full <> invalid then videos = full.videos
-        end if
+        ' DisplayMeta strips `videos` before Details renders, and a slim catalog
+        ' meta can arrive with an empty or unresolvable list. Look through the
+        ' resolver so any of those cases falls back to the cached full meta.
+        full = m.stores.episodes.callFunc("EpisodesFullMeta", m.meta.type, m.meta.id)
+        videos = m.stores.episodes.callFunc("EpisodesPlaybackVideos", m.meta, full)
         sel = invalid
-        if videos <> invalid and videos.Count() > 0
-            sel = m.stores.episodes.callFunc("EpisodesFirstPlayableEpisodeSelection", m.meta.id, { videos: videos })
+        if videos <> invalid
+            ' The chip promises S1E1. Cinemeta often puts season 0 specials
+            ' first, so use the regular-episode selector (specials only as a
+            ' last resort) instead of blindly taking the first video.
+            sel = m.stores.episodes.callFunc("EpisodesFirstRegularEpisodeSelection", m.meta.id, { videos: videos })
         end if
         ' No addressable episode in known metadata: do not push a broken stream
-        ' request (malformed addon data must not crash the play path).
-        if sel = invalid then return
+        ' request. Say why — a silent no-op is indistinguishable from a dead button.
+        if sel = invalid then
+            print "Rokumio: no playable episode for series " + StringOf(m.meta.id) + " (addon=" + StringOf(m.addonAddress) + ")"
+            Notify(Lang("main", "itemUnavailable"), "error")
+            return
+        end if
         videoId = sel.videoId
         season = sel.season
         episode = sel.episode
@@ -794,3 +807,10 @@ function LibraryIcon() as string
     if m.stores <> invalid and m.stores.library.callFunc("LibraryIsSaved", m.meta.id) then return "pkg:/images/library_add_check.png"
     return "pkg:/images/library_add.png"
 end function
+
+' The one failure Details reports from a chip press. Every other screen funnels
+' through the Scene's Notify so the same toast node owns presentation.
+sub Notify(text as string, kind = "info" as string)
+    scene = m.top.getScene()
+    if scene <> invalid then scene.callFunc("Notify", text, kind)
+end sub

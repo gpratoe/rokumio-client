@@ -161,6 +161,51 @@ sub Test_StoreHost_EpisodesIdAdapters_TolerateInvalid()
     m.stores = invalid
 end sub
 
+sub Test_StoreHost_EpisodesPlaybackAdapters()
+    Harness_Suite("StoreHost playability adapters keep the Details decision at the store")
+    store = EpisodesStore(ScriptedTransport([]))
+    m.stores = { episodes: store }
+
+    playable = { id: "ttQW", type: "series", videos: [{ season: 1, episode: 1 }] }
+    Harness_Ok(EpisodesHasPlayableVideos(playable), "adapter reports a playable series")
+    Harness_Ok(not EpisodesHasPlayableVideos({ id: "ttQW", type: "series", videos: [] }), "adapter reports an empty list as unplayable")
+    Harness_Ok(not EpisodesHasPlayableVideos(invalid), "invalid meta answers false through the adapter")
+
+    Harness_Ok(EpisodesNeedsEpisodesMeta({ id: "ttQW", type: "series", videos: [] }), "adapter asks for a full series meta")
+    Harness_Ok(not EpisodesNeedsEpisodesMeta({ id: "ttQW", type: "movie" }), "adapter never asks a movie for episodes")
+
+    cached = { id: "ttQW", type: "series", videos: [{ season: 1, episode: 3 }] }
+    Harness_Equal(EpisodesPlaybackVideos({ id: "ttQW", type: "series" }, cached)[0].episode, 3, "adapter falls back to cached videos")
+    Harness_Ok(EpisodesPlaybackVideos(invalid, invalid) = invalid, "adapter answers invalid without crashing")
+
+    m.stores = invalid
+end sub
+
+sub Test_StoreHost_EpisodesRegularSelectionAdapter()
+    Harness_Suite("StoreHost regular-episode selection adapter skips specials")
+    store = EpisodesStore(ScriptedTransport([]))
+    m.stores = { episodes: store }
+
+    meta = {
+        videos: [
+            { id: "tt0903747:0:1", season: 0, episode: 1 }
+            { id: "tt0903747:1:1", season: 1, episode: 1 }
+        ]
+    }
+    sel = EpisodesFirstRegularEpisodeSelection("tt0903747", meta)
+    Harness_Ok(sel <> invalid and sel.videoId = "tt0903747:1:1" and sel.episode = 1, "adapter chooses the regular episode behind Play S1E1")
+
+    prefixed = { videos: [{ id: "faya:aIRdTO:0:1" }, { id: "faya:aIRdTO:2:3" }] }
+    sel = EpisodesFirstRegularEpisodeSelection("faya:aIRdTO", prefixed)
+    Harness_Ok(sel <> invalid and sel.videoId = "faya:aIRdTO:2:3" and sel.season = 2, "adapter keeps prefixed ids and ordinals intact")
+
+    Harness_Ok(EpisodesFirstRegularEpisodeSelection("tt0903747", { videos: [{ id: "tt0903747:0:1" }] }).videoId = "tt0903747:0:1", "adapter falls back to a special when it is the only playable episode")
+    Harness_Ok(EpisodesFirstRegularEpisodeSelection("tt0903747", { videos: [{ season: 1, episode: invalid }] }) = invalid, "adapter returns invalid when nothing is addressable")
+    Harness_Ok(EpisodesFirstRegularEpisodeSelection(invalid, invalid) = invalid, "adapter survives invalid inputs")
+
+    m.stores = invalid
+end sub
+
 sub Test_StoreHost_AddonsMetaAddresses_Bridge()
     Harness_Suite("StoreHost.AddonsMetaAddresses forwards meta provider selection")
     addons = AddonsStore(ScriptedTransport([]), invalid)

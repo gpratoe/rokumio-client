@@ -180,10 +180,71 @@ class EpisodesStore
     ' playback when a later episode is addressable.
     function FirstPlayableEpisodeSelection(seriesId as dynamic, meta as dynamic) as dynamic
         if not m.HasText(seriesId) or meta = invalid or meta.videos = invalid then return invalid
+        if Type(meta.videos) <> "roArray" then return invalid
         for each video in meta.videos
             sel = m.ResolveEpisodeSelection(seriesId, video)
             if sel <> invalid then return sel
         end for
+        return invalid
+    end function
+
+    ' The episode behind Details' "Play S1E1" chip. Cinemeta and other add-ons
+    ' often list season 0 specials FIRST, so the raw first video is usually a
+    ' special with far fewer stream providers — the chip said S1E1 but played
+    ' S0E1. Pick a regular (non-zero season) episode instead, earliest season and
+    ' then earliest episode, and only fall back to a playable special when the
+    ' series has no regular episode at all. Ordinals come from ResolveSelection,
+    ' so a prefixed id-only episode is still addressable.
+    function FirstRegularEpisodeSelection(seriesId as dynamic, meta as dynamic) as dynamic
+        if not m.HasText(seriesId) or meta = invalid or meta.videos = invalid then return invalid
+        if Type(meta.videos) <> "roArray" then return invalid
+        best = invalid
+        firstSpecial = invalid
+        for each video in meta.videos
+            sel = m.ResolveEpisodeSelection(seriesId, video)
+            if sel = invalid then continue for
+            if sel.season = 0
+                if firstSpecial = invalid then firstSpecial = sel
+            else if best = invalid or sel.season < best.season or (sel.season = best.season and sel.episode < best.episode)
+                best = sel
+            end if
+        end for
+        if best <> invalid then return best
+        return firstSpecial
+    end function
+
+    ' Whether a meta already carries an addressable episode. "Play S1E1" needs
+    ' one, and a complete-looking catalog meta can have none: an empty array or
+    ' an array of unresolvable videos is not a playable list. The question goes
+    ' through the same resolver the play path uses, so a bad leading video does
+    ' not hide a later good one and a prefixed id is read from the right.
+    function HasPlayableVideos(meta as object) as boolean
+        if meta = invalid then return false
+        if not m.HasText(meta.id) then return false
+        if Type(meta.videos) <> "roArray" then return false
+        return m.FirstPlayableEpisodeSelection(meta.id, meta) <> invalid
+    end function
+
+    ' The episode-data half of Details' refresh decision, deliberately separate
+    ' from NeedsMetaFetch: Home and Discover use the hero question for every row
+    ' and must not start pulling full series lists. Only a series with no local
+    ' playable episode asks for a full meta; a movie never does, and neither does
+    ' a meta with no fetchable id/type.
+    function NeedsEpisodesMeta(meta as object) as boolean
+        if meta = invalid then return false
+        if not m.HasText(meta.id) then return false
+        if not m.HasText(meta.type) then return false
+        if meta.type <> "series" then return false
+        return not m.HasPlayableVideos(meta)
+    end function
+
+    ' The video list the play path should use: the meta's own when it resolves an
+    ' episode, otherwise a cached full meta's when that one does. Missing, empty
+    ' and unresolvable lists all answer invalid — `videos: []` used to look
+    ' present and leave the Details Play button silent.
+    function PlaybackVideos(meta as object, cached as object) as dynamic
+        if m.HasPlayableVideos(meta) then return meta.videos
+        if m.HasPlayableVideos(cached) then return cached.videos
         return invalid
     end function
 
@@ -232,7 +293,8 @@ class EpisodesStore
     ' catalog/search rows usually carry only { id, type, name, poster }, so the
     ' Detail description, rating line and background are blank. Returns false for
     ' invalid metas and metas without a fetchable id/type — those have nothing to
-    ' improve by fetching.
+    ' improve by fetching. This is HERO-only on purpose: NeedsEpisodesMeta owns
+    ' the separate "can we play S1E1?" question, so rows don't fetch whole series.
     '
     ' Every field is asked for through HasValue/HasText, never compared raw.
     ' Add-on JSON is not obliged to honour the meta spec's types and Cinemeta does

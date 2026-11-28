@@ -201,6 +201,76 @@ sub Test_Episodes_NeedsMetaFetch()
     Harness_Ok(store.NeedsMetaFetch({ id: "tt1", type: "movie", name: "M", poster: "url", description: "ok", releaseInfo: "", imdbRating: "8", background: "bg" }), "empty releaseInfo: fetch")
 end sub
 
+sub Test_Episodes_PlayableVideoHelpers()
+    Harness_Suite("EpisodesStore playability helpers decide Details' fetch and play")
+    store = EpisodesStore(ScriptedTransport([]))
+
+    withEpisodes = { id: "tt1234567", type: "series", videos: [{ season: 1, episode: 1 }] }
+    Harness_Ok(store.HasPlayableVideos(withEpisodes), "a resolvable episode counts as playable")
+    Harness_Ok(not store.NeedsEpisodesMeta(withEpisodes), "no full-meta fetch when episodes are local")
+
+    ' The exact Details bug: every hero field is present so NeedsMetaFetch says
+    ' "done", but there is no episode to key "Play S1E1" on.
+    completeNoVideos = {
+        id: "tt1234567"
+        type: "series"
+        name: "Series"
+        description: "A summary"
+        releaseInfo: "2023"
+        imdbRating: 8.1
+        background: "https://example.com/bg.jpg"
+        poster: "https://example.com/poster.jpg"
+    }
+    Harness_Ok(not store.NeedsMetaFetch(completeNoVideos), "hero fields alone do not ask for a fetch")
+    Harness_Ok(store.NeedsEpisodesMeta(completeNoVideos), "a complete hero with no episodes still needs the full meta")
+
+    empty = { id: "tt1234567", type: "series", videos: [] }
+    Harness_Ok(not store.HasPlayableVideos(empty), "an empty video list is not playable")
+    Harness_Ok(store.NeedsEpisodesMeta(empty), "an empty video list needs the full meta")
+
+    badOnly = { id: "tt1234567", type: "series", videos: [{ season: 1, episode: invalid }, { season: invalid, episode: 2 }] }
+    Harness_Ok(not store.HasPlayableVideos(badOnly), "unresolvable videos are not playable")
+    Harness_Ok(store.NeedsEpisodesMeta(badOnly), "unresolvable videos still need the full meta")
+
+    prefixed = { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA", type: "series", videos: [{ id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" }] }
+    Harness_Ok(store.HasPlayableVideos(prefixed), "a prefixed id-only episode is playable")
+    Harness_Ok(not store.NeedsEpisodesMeta(prefixed), "prefixed episodes do not trigger a fetch")
+
+    Harness_Ok(not store.NeedsEpisodesMeta({ id: "tt9", type: "movie" }), "a movie never fetches for episodes")
+    Harness_Ok(not store.NeedsEpisodesMeta({ type: "series", videos: [] }), "an idless meta cannot be fetched")
+    Harness_Ok(not store.NeedsEpisodesMeta(invalid), "invalid meta needs nothing")
+
+    nonArray = { id: "tt1", type: "series", videos: "not an array" }
+    Harness_Ok(store.NeedsEpisodesMeta(nonArray), "a non-array video field needs a full meta, no crash")
+end sub
+
+sub Test_Episodes_PlaybackVideos_UsesCachedFullMeta()
+    Harness_Suite("EpisodesStore.PlaybackVideos falls back to cached full meta")
+    store = EpisodesStore(ScriptedTransport([]))
+    slim = { id: "tt1234567", type: "series" }
+    cached = { id: "tt1234567", type: "series", videos: [{ season: 1, episode: 2 }] }
+
+    Harness_Equal(store.PlaybackVideos(slim, cached).Count(), 1, "cached episodes are used when the meta has none")
+    Harness_Equal(store.PlaybackVideos(slim, cached)[0].episode, 2, "the cached selection stays intact")
+
+    local = { id: "tt1234567", type: "series", videos: [{ season: 1, episode: 1 }] }
+    Harness_Equal(store.PlaybackVideos(local, cached)[0].episode, 1, "local playable episodes win over the cache")
+
+    emptyLocal = { id: "tt1234567", type: "series", videos: [] }
+    Harness_Equal(store.PlaybackVideos(emptyLocal, cached).Count(), 1, "an empty local list falls back to the cache")
+
+    badLocal = { id: "tt1234567", type: "series", videos: [{ season: 1, episode: invalid }] }
+    Harness_Equal(store.PlaybackVideos(badLocal, cached).Count(), 1, "unresolvable local videos fall back to the cache")
+
+    Harness_Ok(store.PlaybackVideos(slim, invalid) = invalid, "no local or cached playable videos answers invalid")
+    Harness_Ok(store.PlaybackVideos(invalid, invalid) = invalid, "no meta and no cache answers invalid")
+    Harness_Equal(store.PlaybackVideos(invalid, cached).Count(), 1, "an invalid meta still falls back to a playable cache")
+
+    store.CacheFullMeta({ id: "tt1234567", type: "series", videos: [{ season: 2, episode: 4 }] })
+    store.CacheFullMeta({ id: "tt9999", type: "movie" })
+    Harness_Equal(store.PlaybackVideos(slim, store.FullMeta("series", "tt1234567"))[0].season, 2, "the real cache lookup supplies playable episodes")
+end sub
+
 ' Merged meta starts from the fetched record and lets any non-empty field from
 ' the provided record win, so nothing the caller passed is lost. Empty-string
 ' provided fields give way to fetched values. Neither input is mutated.
@@ -354,6 +424,69 @@ sub Test_Episodes_FirstPlayableEpisodeSelection_SkipsMalformed()
 
     badOnly = { videos: [{ season: 1, episode: invalid }, { season: invalid, episode: 1 }] }
     Harness_Ok(store.FirstPlayableEpisodeSelection("tt1234567", badOnly) = invalid, "returns invalid when no episode is addressable")
+end sub
+
+sub Test_Episodes_FirstRegularEpisodeSelection_PrefersRegularSeasons()
+    Harness_Suite("EpisodesStore.FirstRegularEpisodeSelection prefers regular seasons over specials")
+    store = EpisodesStore(ScriptedTransport([]))
+
+    ' Real Cinemeta shape for Breaking Bad: two season 0 specials before S1E1.
+    specialsFirst = {
+        videos: [
+            { id: "tt0903747:0:1", season: 0, episode: 1 }
+            { id: "tt0903747:0:2", season: 0, episode: 2 }
+            { id: "tt0903747:1:1", season: 1, episode: 1 }
+            { id: "tt0903747:2:1", season: 2, episode: 1 }
+        ]
+    }
+    sel = store.FirstRegularEpisodeSelection("tt0903747", specialsFirst)
+    Harness_Ok(sel <> invalid and sel.videoId = "tt0903747:1:1" and sel.season = 1 and sel.episode = 1, "season 0 specials do not shadow the S1E1 play button")
+
+    ' The earliest regular season wins even when a later season appears first.
+    outOfOrder = {
+        videos: [
+            { id: "tt1234567:3:1", season: 3, episode: 1 }
+            { id: "tt1234567:1:2", season: 1, episode: 2 }
+            { id: "tt1234567:1:1", season: 1, episode: 1 }
+            { id: "tt1234567:0:9", season: 0, episode: 9 }
+        ]
+    }
+    sel = store.FirstRegularEpisodeSelection("tt1234567", outOfOrder)
+    Harness_Ok(sel <> invalid and sel.videoId = "tt1234567:1:1" and sel.season = 1 and sel.episode = 1, "earliest regular season and episode win regardless of list order")
+
+    ' Unaddressable videos are skipped on the way to a valid selection.
+    mixed = {
+        videos: [
+            { season: 0, episode: invalid }
+            { season: 1, episode: invalid }
+            { id: "tt1234567:0:4", season: 0, episode: 4 }
+            { id: "tt1234567:1:3", season: 1, episode: 3 }
+        ]
+    }
+    sel = store.FirstRegularEpisodeSelection("tt1234567", mixed)
+    Harness_Ok(sel <> invalid and sel.videoId = "tt1234567:1:3" and sel.episode = 3, "malformed and special entries are skipped")
+
+    ' Id-only ordinal parsing still works for prefixed series ids.
+    prefixed = {
+        videos: [
+            { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:0:1" }
+            { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:2:3" }
+            { id: "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:4" }
+        ]
+    }
+    sel = store.FirstRegularEpisodeSelection("yt_id:UCq-Fj5jknLsUf-MWSy4_brA", prefixed)
+    Harness_Ok(sel <> invalid and sel.videoId = "yt_id:UCq-Fj5jknLsUf-MWSy4_brA:1:4" and sel.season = 1 and sel.episode = 4, "prefixed ids recover ordinals for the regular-selection choice")
+
+    ' A special-only series is still playable instead of producing a dead button.
+    specialOnly = { videos: [{ id: "tt1234567:0:1", season: 0, episode: 1 }, { season: 0, episode: 2 }] }
+    sel = store.FirstRegularEpisodeSelection("tt1234567", specialOnly)
+    Harness_Ok(sel <> invalid and sel.videoId = "tt1234567:0:1", "a special is used when no regular episode exists")
+
+    badOnly = { videos: [{ season: 1, episode: invalid }, { season: invalid, episode: 1 }] }
+    Harness_Ok(store.FirstRegularEpisodeSelection("tt1234567", badOnly) = invalid, "returns invalid when no episode is addressable")
+    Harness_Ok(store.FirstRegularEpisodeSelection("tt1234567", { videos: [] }) = invalid, "returns invalid for an empty video list")
+    Harness_Ok(store.FirstRegularEpisodeSelection("tt1234567", invalid) = invalid, "returns invalid for a missing meta")
+    Harness_Ok(store.FirstRegularEpisodeSelection("", { videos: [{ season: 1, episode: 1 }] }) = invalid, "returns invalid for an empty series id")
 end sub
 
 sub Test_Episodes_OrderedIdsSkipMalformedEpisodes()

@@ -45,6 +45,10 @@
         <function name="EpisodesEpisodeVideoId" />
         <function name="EpisodesResolveEpisodeSelection" />
         <function name="EpisodesFirstPlayableEpisodeSelection" />
+        <function name="EpisodesFirstRegularEpisodeSelection" />
+        <function name="EpisodesHasPlayableVideos" />
+        <function name="EpisodesNeedsEpisodesMeta" />
+        <function name="EpisodesPlaybackVideos" />
         <function name="EpisodesSeasons" />
         <function name="EpisodesCacheFullMeta" />
         <function name="EpisodesDisplayMeta" />

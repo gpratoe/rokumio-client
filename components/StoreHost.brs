@@ -290,6 +290,30 @@ function EpisodesFirstPlayableEpisodeSelection(seriesId as dynamic, meta as obje
     return m.stores.episodes.FirstPlayableEpisodeSelection(StringOf(seriesId), meta)
 end function
 
+' episodes.FirstRegularEpisodeSelection
+' First regular-season episode for "Play S1E1", specials last.
+function EpisodesFirstRegularEpisodeSelection(seriesId as dynamic, meta as object) as dynamic
+    return m.stores.episodes.FirstRegularEpisodeSelection(StringOf(seriesId), meta)
+end function
+
+' episodes.HasPlayableVideos
+' Does the meta itself carry an episode the play path can address?
+function EpisodesHasPlayableVideos(meta as object) as boolean
+    return m.stores.episodes.HasPlayableVideos(meta)
+end function
+
+' episodes.NeedsEpisodesMeta
+' Series with no local playable episode need a full meta; movies never do.
+function EpisodesNeedsEpisodesMeta(meta as object) as boolean
+    return m.stores.episodes.NeedsEpisodesMeta(meta)
+end function
+
+' episodes.PlaybackVideos
+' Local playable videos, else cached full-meta videos, else invalid.
+function EpisodesPlaybackVideos(meta as object, cached as object) as dynamic
+    return m.stores.episodes.PlaybackVideos(meta, cached)
+end function
+
 ' episodes.Seasons
 function EpisodesSeasons(meta as object) as object
     return m.stores.episodes.Seasons(meta)
