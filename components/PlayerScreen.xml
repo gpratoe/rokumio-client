@@ -29,6 +29,7 @@
     <script type="text/brightscript" uri="pkg:/source/core/AsyncTask.bs" />
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/AddonJson.brs" />
 
@@ -114,6 +115,8 @@
                 </Group>
             </Group>
         </Group>
+
+        <SubtitlePicker id="subtitlePicker" />
 
         <Label
             id="playerStatus"

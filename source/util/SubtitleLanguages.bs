@@ -1,0 +1,444 @@
+' SubtitleLanguages.bs — language grouping and display for the in-player
+' subtitle picker.
+'
+' Follow Stremio's web-player policy: normalize valid ISO 639-1/2 aliases to a
+' canonical ISO 639-2 code, and show the language's local name. Keep explicit
+' OpenSubtitles regional codes (pob/spl) distinct. Track `label` is a variant
+' label, not a replacement language code; the player renders it as detail below
+' the numbered variant tiles.
+
+' Text fields from add-ons are normalized by NormalizeAddonJson, but a track is
+' also built by hand in tests and by providers that skip that boundary. Read
+' defensively: Trim/LCase on a number throws out of the player.
+function SubtitleTextValue(value as dynamic) as string
+    if value = invalid then return ""
+    if GetInterface(value, "ifString") = invalid then return ""
+    text = value.Trim()
+    if text = invalid then return ""
+    return text
+end function
+
+' Lowercase and use one separator, so "pt_BR", "pt-BR" and "pt br" collapse.
+function SubtitleNormalizeCode(code as string) as string
+    if code = "" then return ""
+    value = LCase(code)
+    ' roString.InStr is ZERO-based (the global InStr(1, ...) is one-based). Using
+    ' one-based arithmetic here re-inserted the separator into its own tail and
+    ' never terminated for codes like pt_BR.
+    for each separator in ["_", " ", ":"]
+        at = value.InStr(separator)
+        while at >= 0
+            tail = ""
+            if at + 1 < value.Len() then tail = value.Right(value.Len() - at - 1)
+            value = value.Left(at) + "-" + tail
+            at = value.InStr(separator)
+        end while
+    end for
+    return value
+end function
+
+' The canonical map. Exact entries win over the generic two-letter lookup, so
+' the OpenSubtitles regional spellings keep their own label instead of being
+' flattened into plain "Portuguese"/"Spanish".
+function SubtitleLanguageCatalog() as object
+    return {
+        en: { key: "en", label: "English" }
+        eng: { key: "en", label: "English" }
+        "en-us": { key: "en-US", label: "English (United States)" }
+        "en-gb": { key: "en-GB", label: "English (United Kingdom)" }
+        es: { key: "es", label: "Spanish" }
+        spa: { key: "es", label: "Spanish" }
+        spl: { key: "es-419", label: "Spanish (Latin America)" }
+        "es-419": { key: "es-419", label: "Spanish (Latin America)" }
+        pt: { key: "pt", label: "Portuguese" }
+        por: { key: "pt", label: "Portuguese" }
+        pob: { key: "pt-BR", label: "Portuguese (Brazil)" }
+        ptb: { key: "pt-BR", label: "Portuguese (Brazil)" }
+        "pt-br": { key: "pt-BR", label: "Portuguese (Brazil)" }
+        "pt-pt": { key: "pt-PT", label: "Portuguese (Portugal)" }
+        fr: { key: "fr", label: "French" }
+        fra: { key: "fr", label: "French" }
+        fre: { key: "fr", label: "French" }
+        de: { key: "de", label: "German" }
+        deu: { key: "de", label: "German" }
+        ger: { key: "de", label: "German" }
+        it: { key: "it", label: "Italian" }
+        ita: { key: "it", label: "Italian" }
+        ja: { key: "ja", label: "Japanese" }
+        jpn: { key: "ja", label: "Japanese" }
+        ko: { key: "ko", label: "Korean" }
+        kor: { key: "ko", label: "Korean" }
+        zh: { key: "zh", label: "Chinese" }
+        chi: { key: "zh", label: "Chinese" }
+        zho: { key: "zh", label: "Chinese" }
+        "zh-hans": { key: "zh-Hans", label: "Chinese (Simplified)" }
+        "zh-hant": { key: "zh-Hant", label: "Chinese (Traditional)" }
+        ru: { key: "ru", label: "Russian" }
+        rus: { key: "ru", label: "Russian" }
+        ar: { key: "ar", label: "Arabic" }
+        ara: { key: "ar", label: "Arabic" }
+        hi: { key: "hi", label: "Hindi" }
+        hin: { key: "hi", label: "Hindi" }
+        tr: { key: "tr", label: "Turkish" }
+        tur: { key: "tr", label: "Turkish" }
+        nl: { key: "nl", label: "Dutch" }
+        nld: { key: "nl", label: "Dutch" }
+        dut: { key: "nl", label: "Dutch" }
+        pl: { key: "pl", label: "Polish" }
+        pol: { key: "pl", label: "Polish" }
+        sv: { key: "sv", label: "Swedish" }
+        swe: { key: "sv", label: "Swedish" }
+        da: { key: "da", label: "Danish" }
+        dan: { key: "da", label: "Danish" }
+        no: { key: "no", label: "Norwegian" }
+        nor: { key: "no", label: "Norwegian" }
+        fi: { key: "fi", label: "Finnish" }
+        fin: { key: "fi", label: "Finnish" }
+        cs: { key: "cs", label: "Czech" }
+        ces: { key: "cs", label: "Czech" }
+        cze: { key: "cs", label: "Czech" }
+        ro: { key: "ro", label: "Romanian" }
+        ron: { key: "ro", label: "Romanian" }
+        rum: { key: "ro", label: "Romanian" }
+        el: { key: "el", label: "Greek" }
+        ell: { key: "el", label: "Greek" }
+        gre: { key: "el", label: "Greek" }
+        he: { key: "he", label: "Hebrew" }
+        heb: { key: "he", label: "Hebrew" }
+        th: { key: "th", label: "Thai" }
+        tha: { key: "th", label: "Thai" }
+        vi: { key: "vi", label: "Vietnamese" }
+        vie: { key: "vi", label: "Vietnamese" }
+        id: { key: "id", label: "Indonesian" }
+        ind: { key: "id", label: "Indonesian" }
+        ms: { key: "ms", label: "Malay" }
+        uk: { key: "uk", label: "Ukrainian" }
+        ukr: { key: "uk", label: "Ukrainian" }
+        hu: { key: "hu", label: "Hungarian" }
+        hun: { key: "hu", label: "Hungarian" }
+        ca: { key: "ca", label: "Catalan" }
+        cat: { key: "ca", label: "Catalan" }
+        hr: { key: "hr", label: "Croatian" }
+        hrv: { key: "hr", label: "Croatian" }
+        sr: { key: "sr", label: "Serbian" }
+        srp: { key: "sr", label: "Serbian" }
+        af: { key: "af", label: "Afrikaans" }
+        afr: { key: "af", label: "Afrikaans" }
+        sq: { key: "sq", label: "Albanian" }
+        sqi: { key: "sq", label: "Albanian" }
+        alb: { key: "sq", label: "Albanian" }
+        bn: { key: "bn", label: "Bengali" }
+        ben: { key: "bn", label: "Bengali" }
+        bg: { key: "bg", label: "Bulgarian" }
+        bul: { key: "bg", label: "Bulgarian" }
+        et: { key: "et", label: "Estonian" }
+        est: { key: "et", label: "Estonian" }
+        fa: { key: "fa", label: "Persian" }
+        fas: { key: "fa", label: "Persian" }
+        per: { key: "fa", label: "Persian" }
+        ka: { key: "ka", label: "Georgian" }
+        kat: { key: "ka", label: "Georgian" }
+        geo: { key: "ka", label: "Georgian" }
+        is: { key: "is", label: "Icelandic" }
+        isl: { key: "is", label: "Icelandic" }
+        ice: { key: "is", label: "Icelandic" }
+        kk: { key: "kk", label: "Kazakh" }
+        kaz: { key: "kk", label: "Kazakh" }
+        km: { key: "km", label: "Khmer" }
+        khm: { key: "km", label: "Khmer" }
+        lt: { key: "lt", label: "Lithuanian" }
+        lit: { key: "lt", label: "Lithuanian" }
+        lv: { key: "lv", label: "Latvian" }
+        lav: { key: "lv", label: "Latvian" }
+        mk: { key: "mk", label: "Macedonian" }
+        mkd: { key: "mk", label: "Macedonian" }
+        mac: { key: "mk", label: "Macedonian" }
+        ml: { key: "ml", label: "Malayalam" }
+        mal: { key: "ml", label: "Malayalam" }
+        msa: { key: "ms", label: "Malay" }
+        may: { key: "ms", label: "Malay" }
+        ne: { key: "ne", label: "Nepali" }
+        nep: { key: "ne", label: "Nepali" }
+        pa: { key: "pa", label: "Punjabi" }
+        pan: { key: "pa", label: "Punjabi" }
+        sk: { key: "sk", label: "Slovak" }
+        slk: { key: "sk", label: "Slovak" }
+        slo: { key: "sk", label: "Slovak" }
+        sl: { key: "sl", label: "Slovenian" }
+        slv: { key: "sl", label: "Slovenian" }
+        sw: { key: "sw", label: "Swahili" }
+        swa: { key: "sw", label: "Swahili" }
+        tl: { key: "tl", label: "Tagalog" }
+        tgl: { key: "tl", label: "Tagalog" }
+        ur: { key: "ur", label: "Urdu" }
+        urd: { key: "ur", label: "Urdu" }
+        cy: { key: "cy", label: "Welsh" }
+        english: { key: "en", label: "English" }
+        spanish: { key: "es", label: "Spanish" }
+        "spanish-(latin-america)": { key: "spl", label: "Spanish (Latin America)" }
+        portuguese: { key: "pt", label: "Portuguese" }
+        "portuguese-(brazil)": { key: "pob", label: "Portuguese (Brazil)" }
+        french: { key: "fr", label: "French" }
+        german: { key: "de", label: "German" }
+        italian: { key: "it", label: "Italian" }
+        japanese: { key: "ja", label: "Japanese" }
+        korean: { key: "ko", label: "Korean" }
+        chinese: { key: "zh", label: "Chinese" }
+        russian: { key: "ru", label: "Russian" }
+        arabic: { key: "ar", label: "Arabic" }
+        hindi: { key: "hi", label: "Hindi" }
+        turkish: { key: "tr", label: "Turkish" }
+        dutch: { key: "nl", label: "Dutch" }
+        polish: { key: "pl", label: "Polish" }
+        swedish: { key: "sv", label: "Swedish" }
+        danish: { key: "da", label: "Danish" }
+        norwegian: { key: "no", label: "Norwegian" }
+        finnish: { key: "fi", label: "Finnish" }
+        czech: { key: "cs", label: "Czech" }
+        romanian: { key: "ro", label: "Romanian" }
+        greek: { key: "el", label: "Greek" }
+        hebrew: { key: "he", label: "Hebrew" }
+        thai: { key: "th", label: "Thai" }
+        vietnamese: { key: "vi", label: "Vietnamese" }
+        indonesian: { key: "id", label: "Indonesian" }
+        malay: { key: "ms", label: "Malay" }
+        ukrainian: { key: "uk", label: "Ukrainian" }
+        hungarian: { key: "hu", label: "Hungarian" }
+        catalan: { key: "ca", label: "Catalan" }
+        croatian: { key: "hr", label: "Croatian" }
+        serbian: { key: "sr", label: "Serbian" }
+        bulgarian: { key: "bg", label: "Bulgarian" }
+        persian: { key: "fa", label: "Persian" }
+        georgian: { key: "ka", label: "Georgian" }
+        icelandic: { key: "is", label: "Icelandic" }
+        estonian: { key: "et", label: "Estonian" }
+        bengali: { key: "bn", label: "Bengali" }
+        nepali: { key: "ne", label: "Nepali" }
+        slovak: { key: "sk", label: "Slovak" }
+        slovenian: { key: "sl", label: "Slovenian" }
+        cym: { key: "cy", label: "Welsh" }
+        wel: { key: "cy", label: "Welsh" }
+    }
+end function
+
+' Canonical ISO 639-2 codes and Stremio `langs` local names. OpenSubtitles'
+' custom regional codes have their own canonical identity and name.
+function SubtitleStremioLanguageInfo(code as string, entry as object) as object
+    key = entry.key
+    labels = {
+        en: "English"
+        es: "Español"
+        pt: "Português"
+        fr: "Français"
+        de: "Deutsch"
+        it: "Italiano"
+        ja: "日本語"
+        ko: "한국어"
+        zh: "中文"
+        ru: "Русский"
+        ar: "العربية"
+        hi: "हिन्दी"
+        tr: "Türkçe"
+        nl: "Nederlands"
+        pl: "Polski"
+        sv: "Svenska"
+        da: "Dansk"
+        no: "Norsk"
+        fi: "Suomi"
+        cs: "Čeština"
+        ro: "Română"
+        el: "Ελληνικά"
+        he: "עברית"
+        th: "ภาษาไทย"
+        vi: "Tiếng Việt"
+        id: "Bahasa Indonesia"
+        ms: "Bahasa Melayu"
+        uk: "Українська"
+        hu: "Magyar"
+        ca: "Català"
+        hr: "Hrvatski"
+        sr: "Српски"
+        af: "Afrikaans"
+        sq: "Shqip"
+        bn: "বাংলা"
+        bg: "Български"
+        et: "Eesti"
+        fa: "فارسی"
+        ka: "ქართული"
+        is: "Íslenska"
+        kk: "Қазақша"
+        km: "ភាសាខ្មែរ"
+        lt: "Lietuvių"
+        lv: "Latviešu"
+        mk: "Македонски"
+        ml: "മലയാളം"
+        ne: "नेपाली"
+        pa: "ਪੰਜਾਬੀ"
+        sk: "Slovenčina"
+        sl: "Slovenščina"
+        sw: "Kiswahili"
+        tl: "Tagalog"
+        ur: "اردو"
+        cy: "Cymraeg"
+    }
+    canonical = {
+        en: "eng"
+        es: "spa"
+        pt: "por"
+        fr: "fra"
+        de: "deu"
+        it: "ita"
+        ja: "jpn"
+        ko: "kor"
+        zh: "zho"
+        ru: "rus"
+        ar: "ara"
+        hi: "hin"
+        tr: "tur"
+        nl: "nld"
+        pl: "pol"
+        sv: "swe"
+        da: "dan"
+        no: "nor"
+        fi: "fin"
+        cs: "ces"
+        ro: "ron"
+        el: "ell"
+        he: "heb"
+        th: "tha"
+        vi: "vie"
+        id: "ind"
+        ms: "msa"
+        uk: "ukr"
+        hu: "hun"
+        ca: "cat"
+        hr: "hrv"
+        sr: "srp"
+        af: "afr"
+        sq: "sqi"
+        bn: "ben"
+        bg: "bul"
+        et: "est"
+        fa: "fas"
+        ka: "kat"
+        is: "isl"
+        kk: "kaz"
+        km: "khm"
+        lt: "lit"
+        lv: "lav"
+        mk: "mkd"
+        ml: "mal"
+        ne: "nep"
+        pa: "pan"
+        sk: "slk"
+        sl: "slv"
+        sw: "swa"
+        tl: "tgl"
+        ur: "urd"
+        cy: "cym"
+    }
+
+    label = entry.label
+    if labels.DoesExist(key) then label = labels[key]
+    if key = "pt-BR" or key = "pob" then return { key: "pob", label: "Português (Brasil)" }
+    if key = "es-419" or key = "spl" then return { key: "spl", label: "Español (América Latina)" }
+    if key = "pt-PT" then return { key: "por", label: "Português" }
+    if key = "en-US" then return { key: "eng", label: "English" }
+    if key = "zh-Hans" then return { key: "zhe", label: "中文（简体）" }
+    if key = "zh-Hant" then return { key: "zht", label: "中文（繁體）" }
+    if canonical.DoesExist(key) then key = canonical[key]
+    return { key: key, label: label }
+end function
+
+function SubtitleRegionName(code as string) as string
+    regions = {
+        us: "United States"
+        gb: "United Kingdom"
+        uk: "United Kingdom"
+        br: "Brazil"
+        pt: "Portugal"
+        mx: "Mexico"
+        ar: "Argentina"
+        cl: "Chile"
+        co: "Colombia"
+        es: "Spain"
+        "419": "Latin America"
+        hans: "Simplified"
+        hant: "Traditional"
+    }
+    if regions.DoesExist(code) then return regions[code]
+    return ""
+end function
+
+' { key, label } for one raw track. The key is what dedupes the left column;
+' the label is what the picker paints. A known code always wins over langName,
+' which is how "pob" stops reading as plain Portuguese.
+function SubtitleLanguageInfo(track as object) as object
+    code = ""
+    rawCode = ""
+    name = ""
+    if track <> invalid and Type(track) = "roAssociativeArray"
+        rawCode = SubtitleTextValue(track.lang)
+        code = SubtitleNormalizeCode(rawCode)
+        name = SubtitleTextValue(track.langName)
+    end if
+
+    catalog = SubtitleLanguageCatalog()
+    if code <> "" and catalog.DoesExist(code) then return SubtitleStremioLanguageInfo(code, catalog[code])
+    if code = "" and name <> ""
+        nameCode = SubtitleNormalizeCode(name)
+        if catalog.DoesExist(nameCode) then return SubtitleStremioLanguageInfo(nameCode, catalog[nameCode])
+    end if
+
+    if code <> ""
+        dash = code.InStr("-")
+        if dash > 0 and dash < code.Len() - 1
+            base = code.Left(dash)
+            region = code.Right(code.Len() - dash - 1)
+            if catalog.DoesExist(base)
+                baseEntry = SubtitleStremioLanguageInfo(base, catalog[base])
+                regionName = SubtitleRegionName(region)
+                if regionName <> ""
+                    return { key: baseEntry.key + "-" + region, label: baseEntry.label + " (" + regionName + ")" }
+                end if
+                return baseEntry
+            end if
+        end if
+        ' Stremio's language helper returns unknown values unchanged rather than
+        ' title-casing codes or substituting an unrelated provider field.
+        return { key: code, label: rawCode }
+    end if
+
+    if name <> "" then return { key: LCase(name), label: name }
+    return { key: "unknown", label: "Unknown language" }
+end function
+
+' Picker groups intentionally collapse region/script variants into one familiar
+' language row. Variant distinctions stay available in the track metadata.
+function SubtitleLanguageGroupInfo(track as object) as object
+    info = SubtitleLanguageInfo(track)
+    key = info.key
+    label = info.label
+    if key = "pob" then return { key: "por", label: "Português" }
+    if key = "spl" then return { key: "spa", label: "Español" }
+    if key = "zhe" or key = "zht" then return { key: "zho", label: "中文" }
+
+    dash = key.InStr("-")
+    if dash > 0 and dash < key.Len() - 1
+        base = key.Left(dash)
+        catalog = SubtitleLanguageCatalog()
+        if catalog.DoesExist(base)
+            baseInfo = SubtitleStremioLanguageInfo(base, catalog[base])
+            return baseInfo
+        end if
+    end if
+    return info
+end function
+
+' The variants card paints tracks as plain ordinals in identical squares.
+' Provider ids never reach the tiles; Stremio's optional variant label is shown
+' separately as detail so users can distinguish things like SDH/forced tracks.
+function SubtitleTrackOptionLabel(position as integer) as string
+    if position < 0 then position = 0
+    return position.ToStr()
+end function

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="SubtitlePicker" extends="Group">
+    <interface>
+        <field id="mode" type="string" value="subtitles" />
+        <field id="subtitleTracks" type="array" />
+        <field id="audioTracks" type="array" />
+        <field id="selectedSubtitleTrackName" type="string" value="" />
+        <field id="selectedSubtitleSource" type="string" value="off" />
+        <field id="selectedSubtitleIndex" type="integer" value="-1" />
+        <field id="selectedAudioTrack" type="string" value="" />
+        <field id="open" type="boolean" value="false" alwaysNotify="true" />
+        <field id="closeRequested" type="boolean" alwaysNotify="true" />
+        <field id="previewTrack" type="assocarray" alwaysNotify="true" />
+        <field id="commitTrack" type="assocarray" alwaysNotify="true" />
+        <field id="commitAudio" type="assocarray" alwaysNotify="true" />
+        <field id="disableSubtitles" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
+    <script type="text/brightscript" uri="pkg:/components/SubtitlePicker.brs" />
+
+    <children>
+        <!-- The native Video action buttons open this transparent, lower-player
+             tray. Video.enableUI is managed by PlayerScreen so Roku's controls are
+             hidden without painting a black scrim over the picture. Cards and
+             every focus slot are static; key handlers only rebind these nodes. -->
+        <Group id="subtitlePickerRoot" visible="false" focusable="true">
+            <Font id="subtitleArabicFont" uri="pkg:/fonts/NotoSansArabicUI-Regular.ttf" size="28" />
+            <Group id="subtitlePickerContent" visible="false">
+                <Rectangle id="subtitlePickerPanel" translation="[200, 680]" width="1520" height="400" />
+                <Label
+                    id="subtitlePickerTitle"
+                    translation="[232, 700]"
+                    width="1456"
+                    height="42"
+                    font="font:MediumBoldSystemFont"
+                    vertAlign="center" />
+                <Label
+                    id="subtitlePickerLanguageHeader"
+                    translation="[232, 742]"
+                    width="480"
+                    height="28"
+                    font="font:SmallBoldSystemFont"
+                    vertAlign="center" />
+                <Label
+                    id="subtitlePickerTrackHeader"
+                    translation="[760, 742]"
+                    width="900"
+                    height="28"
+                    font="font:SmallBoldSystemFont"
+                    vertAlign="center" />
+                <Rectangle id="subtitlePickerDivider" translation="[730, 740]" width="2" height="320" />
+                <Label
+                    id="subtitleTrackDetail"
+                    translation="[780, 856]"
+                    width="880"
+                    height="28"
+                    font="font:SmallSystemFont"
+                    vertAlign="center"
+                    wrap="false" />
+                <Rectangle id="subtitleDelayRule" translation="[780, 898]" width="880" height="2" />
+                <Label
+                    id="subtitleDelayHeader"
+                    translation="[780, 912]"
+                    width="880"
+                    height="28"
+                    font="font:SmallBoldSystemFont"
+                    vertAlign="center" />
+                <Label
+                    id="subtitleDelayPlaceholder"
+                    translation="[780, 946]"
+                    width="880"
+                    height="48"
+                    font="font:MediumBoldSystemFont"
+                    vertAlign="center" />
+                <Label id="subtitlePickerEmpty" translation="[244, 810]" width="452" height="48" font="font:MediumSystemFont" vertAlign="center" visible="false" />
+
+                <Group id="subtitleLanguageSlot1" translation="[244, 780]" visible="false"><Label id="subtitleLanguageText1" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot2" translation="[244, 810]" visible="false"><Label id="subtitleLanguageText2" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot3" translation="[244, 840]" visible="false"><Label id="subtitleLanguageText3" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot4" translation="[244, 870]" visible="false"><Label id="subtitleLanguageText4" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot5" translation="[244, 900]" visible="false"><Label id="subtitleLanguageText5" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot6" translation="[244, 930]" visible="false"><Label id="subtitleLanguageText6" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot7" translation="[244, 960]" visible="false"><Label id="subtitleLanguageText7" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+                <Group id="subtitleLanguageSlot8" translation="[244, 990]" visible="false"><Label id="subtitleLanguageText8" width="452" height="28" font="font:MediumSystemFont" vertAlign="center" /></Group>
+
+                <Group id="subtitleTrackSlot1" translation="[912, 790]" visible="false"><Rectangle id="subtitleTrackBg1" width="56" height="56" /><Label id="subtitleTrackText1" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot2" translation="[992, 790]" visible="false"><Rectangle id="subtitleTrackBg2" width="56" height="56" /><Label id="subtitleTrackText2" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot3" translation="[1072, 790]" visible="false"><Rectangle id="subtitleTrackBg3" width="56" height="56" /><Label id="subtitleTrackText3" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot4" translation="[1152, 790]" visible="false"><Rectangle id="subtitleTrackBg4" width="56" height="56" /><Label id="subtitleTrackText4" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot5" translation="[1232, 790]" visible="false"><Rectangle id="subtitleTrackBg5" width="56" height="56" /><Label id="subtitleTrackText5" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot6" translation="[1312, 790]" visible="false"><Rectangle id="subtitleTrackBg6" width="56" height="56" /><Label id="subtitleTrackText6" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot7" translation="[1392, 790]" visible="false"><Rectangle id="subtitleTrackBg7" width="56" height="56" /><Label id="subtitleTrackText7" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot8" translation="[1472, 790]" visible="false"><Rectangle id="subtitleTrackBg8" width="56" height="56" /><Label id="subtitleTrackText8" width="56" height="56" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+            </Group>
+
+            <Group id="audioPickerContent" visible="false">
+                <Rectangle id="audioPickerPanel" translation="[636, 680]" width="648" height="400" />
+                <Label id="audioPickerHeader" translation="[666, 702]" width="588" height="42" font="font:MediumBoldSystemFont" vertAlign="center" />
+                <Label id="audioPickerEmpty" translation="[686, 790]" width="548" height="42" font="font:MediumSystemFont" vertAlign="center" visible="false" />
+
+                <Group id="audioTrackSlot1" translation="[676, 760]" visible="false"><Rectangle id="audioTrackBg1" width="568" height="36" /><Label id="audioTrackText1" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot2" translation="[676, 798]" visible="false"><Rectangle id="audioTrackBg2" width="568" height="36" /><Label id="audioTrackText2" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot3" translation="[676, 836]" visible="false"><Rectangle id="audioTrackBg3" width="568" height="36" /><Label id="audioTrackText3" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot4" translation="[676, 874]" visible="false"><Rectangle id="audioTrackBg4" width="568" height="36" /><Label id="audioTrackText4" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot5" translation="[676, 912]" visible="false"><Rectangle id="audioTrackBg5" width="568" height="36" /><Label id="audioTrackText5" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot6" translation="[676, 950]" visible="false"><Rectangle id="audioTrackBg6" width="568" height="36" /><Label id="audioTrackText6" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot7" translation="[676, 988]" visible="false"><Rectangle id="audioTrackBg7" width="568" height="36" /><Label id="audioTrackText7" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot8" translation="[676, 1026]" visible="false"><Rectangle id="audioTrackBg8" width="568" height="36" /><Label id="audioTrackText8" width="536" height="36" translation="[14, 0]" font="font:MediumSystemFont" vertAlign="center" wrap="false" /></Group>
+            </Group>
+        </Group>
+    </children>
+</component>

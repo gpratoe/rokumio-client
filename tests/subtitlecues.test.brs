@@ -74,3 +74,57 @@ sub Test_CaptionStyle_SizesOverlayGeometry()
     wrapped = CaptionWrapLine("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen", maxChars)
     Harness_Ok(wrapped.Count() > 1, "long single lines wrap before they reach the renderer")
 end sub
+
+sub Test_SubtitleLanguages_NormalizesRegionalCodes()
+    Harness_Suite("SubtitleLanguages normalizes OpenSubtitles regional codes")
+    brazil = SubtitleLanguageInfo({ lang: "pob", langName: "Portuguese" })
+    Harness_Equal(brazil.key, "pob", "pob keeps Stremio's canonical Brazilian Portuguese identity")
+    Harness_Equal(brazil.label, "Português (Brasil)", "pob reads with Stremio's local language name")
+
+    latin = SubtitleLanguageInfo({ lang: "spl", langName: "Spanish" })
+    Harness_Equal(latin.key, "spl", "spl keeps Stremio's canonical Latin American Spanish identity")
+    Harness_Equal(latin.label, "Español (América Latina)", "spl reads with Stremio's local language name")
+    brazilGroup = SubtitleLanguageGroupInfo({ lang: "pob" })
+    latinGroup = SubtitleLanguageGroupInfo({ lang: "es-419" })
+    Harness_Equal(brazilGroup.key, "por", "Brazilian Portuguese variants share the Portuguese language row")
+    Harness_Equal(brazilGroup.label, "Português", "the language row uses the base language name")
+    Harness_Equal(latinGroup.key, "spa", "Latin American Spanish shares the Spanish language row")
+    Harness_Equal(latinGroup.label, "Español", "the language row does not split out the region")
+
+    underscored = SubtitleLanguageInfo({ lang: "pt_BR" })
+    Harness_Equal(underscored.key, "pob", "underscore spellings collapse to Stremio's Brazilian Portuguese code")
+    Harness_Equal(underscored.label, "Português (Brasil)", "and get the same local language name")
+
+    european = SubtitleLanguageInfo({ lang: "pt-PT", langName: "Portuguese" })
+    Harness_Equal(european.key, "por", "pt-PT normalizes to Stremio's Portuguese code")
+    Harness_Equal(european.label, "Português", "with Stremio's local name")
+
+    unknown = SubtitleLanguageInfo({ lang: "zz", langName: "Klingon" })
+    Harness_Equal(unknown.key, "zz", "an unknown code remains distinct instead of being guessed from a provider name")
+    Harness_Equal(unknown.label, "zz", "an unknown code stays verbatim in the picker")
+    human = SubtitleLanguageInfo({ lang: "Klingon" })
+    Harness_Equal(human.label, "Klingon", "an invalid language value is shown verbatim per the Stremio add-on contract")
+end sub
+
+sub Test_SubtitleLanguages_KeepsTrackLabelsUseful()
+    Harness_Suite("SubtitleLanguages paints track squares as plain numbers")
+    english = SubtitleLanguageInfo({ lang: "eng", langName: "English" })
+    Harness_Equal(english.key, "eng", "three-letter English stays in Stremio's canonical ISO 639-2 form")
+    Harness_Equal(english.label, "English", "with the canonical display name")
+
+    portugal = SubtitleLanguageInfo({ lang: "ptb", langName: "Portuguese" })
+    Harness_Equal(portugal.key, "pob", "ptb is another Brazilian Portuguese spelling")
+
+    malayalam = SubtitleLanguageInfo({ lang: "mal" })
+    Harness_Equal(malayalam.key, "mal", "mal is Malayalam, not Malay")
+    Harness_Equal(malayalam.label, "മലയാളം", "and gets the proper local language name")
+    malay = SubtitleLanguageInfo({ lang: "msa" })
+    Harness_Equal(malay.key, "msa", "msa is Malay")
+    Harness_Equal(malay.label, "Bahasa Melayu", "and stays distinct from Malayalam")
+
+    Harness_Equal(SubtitleTextValue(42), "", "a non-string track field never reaches Trim")
+    Harness_Equal(SubtitleNormalizeCode("ES_419"), "es-419", "normalization lowercases and unifies separators")
+
+    Harness_Equal(SubtitleTrackOptionLabel(4), "4", "a track square is just its ordinal")
+    Harness_Equal(SubtitleTrackOptionLabel(3), "3", "the numbered row no longer carries a provider id")
+end sub
