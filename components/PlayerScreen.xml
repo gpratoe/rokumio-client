@@ -28,6 +28,7 @@
     <script type="text/brightscript" uri="pkg:/components/PlayerScreen.brs" />
     <script type="text/brightscript" uri="pkg:/source/core/AsyncTask.bs" />
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/AddonJson.brs" />
 
@@ -39,6 +40,81 @@
             height="1080"
             enableUI="true"
             enableTrickPlay="true" />
+
+        <!-- Custom subtitle renderer. It is a sibling AFTER the Video so it
+             paints above the stream, but has no focusable child: every remote
+             key still reaches the native Video. CaptionStyle.bs is the single
+             source of truth for the look; ApplyCaptionStyle pushes its values
+             into the shared Font and the subtitleContentGroup below. Change
+             subtitleYOffset there to move every caption row together. Native
+             captions remain the exact fallback. -->
+        <Group id="subtitleOverlay" visible="false">
+            <Font
+                id="captionFont"
+                uri="pkg:/fonts/LiberationSans-Bold.ttf"
+                size="48" />
+            <Group id="subtitleContentGroup" translation="[0, 0]">
+                <Rectangle id="subtitleWindow" translation="[80, 634]" width="1760" height="389" />
+                <Group id="subtitleLine1Group" translation="[80, 645]">
+                    <Rectangle id="subtitleLine1Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine1Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine1"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+                <Group id="subtitleLine2Group" translation="[80, 771]">
+                    <Rectangle id="subtitleLine2Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine2Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine2"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+                <Group id="subtitleLine3Group" translation="[80, 917]">
+                    <Rectangle id="subtitleLine3Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine3Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine3"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+            </Group>
+        </Group>
+
         <Label
             id="playerStatus"
             translation="[40, 812]"

@@ -50,6 +50,7 @@ async function writeCombinedScript() {
         'tests/linkcode.test.brs',
         'tests/playbackstore.test.brs',
         'tests/subtitlesstore.test.brs',
+        'tests/subtitlecues.test.brs',
         'tests/netdiagverdict.test.brs',
         'tests/setuppage.test.brs',
         'tests/watchedcodec.fixtures.brs',
@@ -128,7 +129,9 @@ const transpiled = [
     path.join(stagingDir, 'source', 'util', 'CacheSize.brs'),
     path.join(stagingDir, 'source', 'util', 'Utilities.brs'),
     path.join(stagingDir, 'source', 'util', 'Helpers.brs'),
-    path.join(stagingDir, 'source', 'util', 'AddonJson.brs')
+    path.join(stagingDir, 'source', 'util', 'AddonJson.brs'),
+    path.join(stagingDir, 'source', 'util', 'SubtitleCues.brs'),
+    path.join(stagingDir, 'source', 'util', 'CaptionStyle.brs')
 ];
 
 function checkDeferredVideoPlayContract() {
@@ -2703,6 +2706,7 @@ function checkStopSignalContract() {
     const tasks = [
         'components/StreamResolveTask.brs',
         'components/SubtitleLoaderTask.brs',
+        'components/SubtitleCueTask.brs',
         'components/LinkStremioTask.brs'
     ];
 
@@ -5781,9 +5785,9 @@ function checkAddonOrderingContract() {
     // --- an unusable track list never reaches the live content node ---------
     // BuildSubtitleTracks drops entries without a URL, so a non-empty raw list
     // can build to nothing. Writing that empty list onto a playing video blanks
-    // its caption state mid-playback, and SetCaptionMode("on") over a list the
-    // platform cannot load is how the player ends up in a caption state it
-    // cannot leave.
+    // its caption state mid-playback. The native renderer starts Off because the
+    // custom overlay paints the selected cues; turning it On over an unloadable
+    // list is how the player used to end up in a caption state it could not leave.
     const apply = member(playerCode, 'ApplySubtitleIndex');
     if (!apply) {
         err('PlayerScreen has no ApplySubtitleIndex');
@@ -5807,10 +5811,220 @@ function checkAddonOrderingContract() {
             err('PlayerScreen.ApplySubtitleIndex has no empty-tracks bail-out — a provider can return entries that all fail to resolve to a URL');
         }
         const guard = apply.indexOf('if selected = ""');
-        const on = apply.indexOf('SetCaptionMode("on")');
-        if (guard === -1 || on === -1 || on < guard) {
-            err('PlayerScreen.ApplySubtitleIndex turns captions on before a track is confirmed — globalCaptionMode "On" over an unloadable list is the caption state the player cannot exit');
+        const off = apply.lastIndexOf('SetCaptionMode("off")');
+        if (guard === -1 || off === -1 || off < guard) {
+            err('PlayerScreen.ApplySubtitleIndex does not hold native captions Off for the custom renderer — a native "On" over an unloadable list is the caption state the player cannot exit, and two renderers would double-paint a usable one');
         }
+    }
+
+    return ok;
+}
+
+// PlayerScreen never runs under the interpreter, so the custom renderer's
+// wiring is pinned here. The invariant is not just "there are subtitle nodes":
+// '*' must still open the native Options dialog, native captions must stay a
+// working fallback, and the cue task may not be left running when the player exits.
+function checkCustomSubtitleRendererContract() {
+    const fs = require('fs');
+    const read = (f) => fs.readFileSync(path.join(projectRoot, f), 'utf8');
+    const code = (src) => src.split('\n').map(line => line.split("'")[0]).join('\n');
+    let ok = true;
+    const err = (m) => { console.error(m); ok = false; };
+
+    const xml = read('components/PlayerScreen.xml');
+    const player = code(read('components/PlayerScreen.brs'));
+    const cueTask = code(read('components/SubtitleCueTask.brs'));
+    const cueTaskXml = read('components/SubtitleCueTask.xml');
+    const captionStyle = read('source/util/CaptionStyle.bs');
+
+    // The custom look lives only in CaptionStyleDefaults. Device caption
+    // settings are no longer detected or written back to Video: Roku owns its
+    // own fallback styling, and the app overlay owns its own single style file.
+    if (fs.existsSync(path.join(projectRoot, 'components/CaptionSettingsTask.brs')) ||
+        fs.existsSync(path.join(projectRoot, 'components/CaptionSettingsTask.xml'))) {
+        err('CaptionSettingsTask is still packaged — the custom renderer no longer reads device caption settings');
+    }
+    if (/GetCaptionsOption|CaptionStyleFromRoku|CaptionStyleForVideo|CaptionStyleNative|CaptionStyleOpacity|CaptionStyleColor|video\.captionStyle\s*=/.test(player) ||
+        /GetCaptionsOption|CaptionStyleFromRoku|CaptionStyleForVideo/.test(captionStyle)) {
+        err('Roku caption-style detection is still wired into the custom renderer — CaptionStyleDefaults should be the only style source');
+    }
+
+    const body = (name) => {
+        const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(player);
+        if (!start) return '';
+        const rest = player.slice(start.index);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
+        return end === -1 ? rest : rest.slice(0, end + 1);
+    };
+
+    // The overlay is a sibling of the Video, built from plain render nodes. No
+    // focusable widget may enter this group: every remote key still belongs to
+    // the Video, which is what keeps Options/captions and trick play native.
+    for (const id of ['subtitleOverlay', 'captionFont', 'subtitleContentGroup', 'subtitleWindow', 'subtitleLine1Group', 'subtitleLine2Group', 'subtitleLine3Group', 'subtitleLine1', 'subtitleLine2', 'subtitleLine3', 'subtitleLine1Shadow', 'subtitleLine2Shadow', 'subtitleLine3Shadow']) {
+        if (!new RegExp(`id="${id}"`).test(xml)) {
+            err(`PlayerScreen.xml has no ${id} node — the custom subtitle renderer cannot paint its cues`);
+        }
+    }
+    if (!/pkg:\/source\/util\/CaptionStyle\.bs/.test(xml)) {
+        err('PlayerScreen.xml does not include CaptionStyle.bs — the renderer would use invented styling instead of the app-owned caption style');
+    }
+    if (/pkg:\/fonts\/Caption|cinecavD serif/.test(captionStyle)) {
+        err('CaptionStyle.bs still points at an old caption font — the overlay now uses the OFL-licensed Liberation Sans Bold');
+    }
+    for (const font of ['CaptionSerif.ttf', 'CaptionSans.ttf', 'CaptionMono.ttf', 'CaptionSerifItalic.ttf', 'cinecavD serif.ttf']) {
+        if (fs.existsSync(path.join(projectRoot, 'fonts', font))) {
+            err(`fonts/${font} is still in the package — the old caption fonts must not be shipped`);
+        }
+    }
+    const captionFontUri = 'pkg:/fonts/LiberationSans-Bold.ttf';
+    if (!xml.includes(`uri="${captionFontUri}"`)) {
+        err('PlayerScreen.xml does not reference Liberation Sans Bold — custom captions would not get the Netflix-style bold sans look');
+    }
+    if (!/size="48"/.test(xml)) {
+        err('PlayerScreen.xml does not start the caption Font node at 48px — Roku\'s Medium default is smaller than the old 64px guess');
+    }
+    if (!fs.existsSync(path.join(projectRoot, 'fonts', 'LiberationSans-Bold.ttf'))) {
+        err('fonts/LiberationSans-Bold.ttf is missing — the custom renderer has no caption font to load');
+    }
+    if (!fs.existsSync(path.join(projectRoot, 'fonts', 'LICENSE-LiberationSans.txt'))) {
+        err('fonts/LICENSE-LiberationSans.txt is missing — the bundled OFL font needs its license shipped with the app');
+    }
+    const captionFontLabels = (xml.match(/font="dictionary:captionFont"/g) || []).length;
+    if (captionFontLabels < 6) {
+        err('PlayerScreen.xml does not give all six subtitle labels/shadows the Liberation Sans Bold Font node — font size changes would have no Font node to resize');
+    }
+    if (!/gap\s*=\s*0/.test(captionStyle)) {
+        err('CaptionStyle still puts a gap between caption rows — native default backgrounds touch each other');
+    }
+    if (!/boundingRect\(\)/.test(captionStyle) || !/boundingRect\(\)/.test(player)) {
+        err('The custom renderer does not measure text with Label.boundingRect() — background boxes would only use the loose character estimate');
+    }
+    if (/roFontRegistry/.test(player)) {
+        err('PlayerScreen.brs still creates roFontRegistry — it is MAIN|TASK-only and logs an error when created on the RENDER thread');
+    }
+    if (!/CreateObject\("roSGNode", "Label"\)/.test(player)) {
+        err('PlayerScreen does not create the hidden Label used to measure caption text on the render thread');
+    }
+    if (!/UpdateCaptionMeasureFont\(\)/.test(body('InitCustomSubtitles'))) {
+        err('PlayerScreen does not refresh the caption measurement font with the style — a size change would leave stale box metrics');
+    }
+    const styleBody = body('ApplyCaptionStyle');
+    if (!/captionFont\.uri\s*=\s*style\.fontUri/.test(styleBody) ||
+        !/captionFont\.size\s*=\s*style\.fontSize/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not push CaptionStyleDefaults into the shared Font node — XML values would stay authoritative');
+    }
+    if (!/subtitleContentGroup\.translation\s*=\s*\[0, geometry\.yOffset\]/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not apply subtitleYOffset to the wrapper Group — rows could not be shifted together');
+    }
+    if (!/label\.font\.size\s*=\s*style\.fontSize/.test(styleBody) ||
+        !/shadow\.font\.size\s*=\s*style\.fontSize/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not resize the Label Font nodes — Label has no fontUri/fontSize fields, so text size would stay at the default');
+    }
+    if (/\.(fontUri|fontSize)\s*=/.test(player)) {
+        err('PlayerScreen.brs still writes fontUri/fontSize directly on a node — SceneGraph Label has neither field, so the write is a no-op warning');
+    }
+    // Cue boxes must be painted as one centred unit: label, shadow and
+    // background share a width and x translation derived from the caption
+    // font size, not a fixed 1600px label with a rectangle at the group edge.
+    if (!/CaptionGeometry\(style\)/.test(styleBody) || !/geometry\.lineHeight/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not apply caption geometry — larger fonts would still use the old small fixed rows');
+    }
+    const paintBody = body('PaintSubtitleCue');
+    if (!/CaptionBoxWidth\(/.test(paintBody) || !/geometry\.bottomY\s*-/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue does not size and bottom-anchor cue boxes from the caption style');
+    }
+    for (const node of ['label', 'background', 'shadow']) {
+        if (!new RegExp(`${node}\\.width\\s*=\\s*boxWidth`).test(paintBody)) {
+            err(`PlayerScreen.PaintSubtitleCue does not set ${node}.width to the shared box width`);
+        }
+        if (!new RegExp(`${node}\\.height\\s*=\\s*geometry\\.lineHeight`).test(paintBody)) {
+            err(`PlayerScreen.PaintSubtitleCue does not set ${node}.height to the shared row height`);
+        }
+    }
+    if (!/background\.translation\s*=\s*\[boxX, 0\]/.test(paintBody) ||
+        !/label\.translation\s*=\s*\[boxX, 0\]/.test(paintBody) ||
+        !/shadow\.translation\s*=\s*\[boxX \+ shadowOffsetX, shadowOffsetY\]/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue does not centre the text, shadow and background on the same box');
+    }
+
+    const overlayStart = xml.indexOf('<Group id="subtitleOverlay"');
+    const overlayEnd = xml.indexOf('</Group>', overlayStart);
+    const overlay = overlayStart === -1 ? '' : xml.slice(overlayStart, overlayEnd);
+    if (/<Button|<Poster|<Keyboard|<Slider/.test(overlay)) {
+        err('PlayerScreen.xml puts a focusable widget inside subtitleOverlay — it would steal keys from the native Video and break Options/captions');
+    }
+
+    // Initialisation and the one off-thread worker.
+    if (!/InitCustomSubtitles\(\)/.test(player)) {
+        err('PlayerScreen.init does not call InitCustomSubtitles() — the overlay nodes are never bound or reset');
+    }
+    if (!/AsyncTask_Launch\([^)]*"SubtitleCueTask"/s.test(player)) {
+        err('PlayerScreen does not launch SubtitleCueTask — no cue file is fetched for the custom renderer');
+    }
+    if (!/m\.video\.ObserveField\("position"/.test(player)) {
+        err('PlayerScreen does not observe Video.position — the custom subtitle clock is missing');
+    }
+    if (!/notificationInterval\s*=\s*0\.25/.test(player)) {
+        err('PlayerScreen does not shorten Video.notificationInterval — 0.5s position ticks would let cues land a half-second late');
+    }
+    if (!/m\.video\.ObserveField\("globalCaptionMode"/.test(player)) {
+        err('PlayerScreen does not observe globalCaptionMode — turning native captions on in Options would leave both renderers painting');
+    }
+    if (!/m\.video\.ObserveField\("subtitleTrack"/.test(player)) {
+        err('PlayerScreen does not observe subtitleTrack — a native track change would not be mirrored into the custom renderer');
+    }
+
+    // Native fallback: Off by default, hidden whenever the platform takes over.
+    const apply = body('ApplySubtitleIndex');
+    if (!/SetCaptionMode\("off"\)/.test(apply)) {
+        err('PlayerScreen.ApplySubtitleIndex does not hold globalCaptionMode Off — native and custom captions would double-paint');
+    }
+    if (!/LoadSubtitleCues\(selected\)/.test(apply)) {
+        err('PlayerScreen.ApplySubtitleIndex never loads cues for the picked track — the overlay has nothing to render');
+    }
+    const nativeOn = body('NativeCaptionsOn');
+    if (!/globalCaptionMode/.test(nativeOn)) {
+        err('PlayerScreen.NativeCaptionsOn does not read globalCaptionMode — the fallback handoff cannot work');
+    }
+    const modeHandler = body('onCaptionModeChanged');
+    if (!/HideCustomSubtitles\(\)/.test(modeHandler)) {
+        err('PlayerScreen.onCaptionModeChanged does not hide the custom overlay — native captions would be painted twice');
+    }
+    const trackHandler = body('onSubtitleTrackChanged');
+    if (!/LoadSubtitleCues\(/.test(trackHandler)) {
+        err('PlayerScreen.onSubtitleTrackChanged does not reload cues for the platform-selected track');
+    }
+    const keys = body('OnKeyEvent');
+    if (/key\s*=\s*"(up|down|star|\*)"/i.test(keys)) {
+        err('PlayerScreen.OnKeyEvent intercepts Up/Down/* — those keys belong to the native Video (seek and Options/captions)');
+    }
+
+    // Teardown: both tasks are reaped through control before removal, and the
+    // overlay is blanked so the next play cannot inherit a stale cue.
+    for (const name of ['CancelSubtitles', 'ResetVideoNode']) {
+        if (!/CancelCustomSubtitles\(\)/.test(body(name))) {
+            err(`PlayerScreen.${name} does not cancel the custom renderer — a cue task or a painted line can leak into the next play`);
+        }
+    }
+    if (!/AsyncTask_Reap\(task, m\.top, true\)/.test(body('CancelCustomSubtitles'))) {
+        err('PlayerScreen.CancelCustomSubtitles does not STOP its tasks before removing them');
+    }
+
+    // Task contracts: typed fields, text transport, stop guard, and the parser.
+    if (!/id="url" type="string"/.test(cueTaskXml) || !/id="result" type="assocarray"/.test(cueTaskXml)) {
+        err('SubtitleCueTask.xml must declare a string url and an assocarray result — AsyncTask_Launch assigns through the typed node boundary');
+    }
+    if (!/\.GetRaw\(/.test(cueTask)) {
+        err('SubtitleCueTask does not use Transport.GetRaw — SRT/VTT is text, and the JSON path would throw the body away');
+    }
+    if (!/SubtitleCuesParse\(/.test(cueTask)) {
+        err('SubtitleCueTask does not parse the fetched text into cues');
+    }
+    if (!/m\.top\.state\s*=\s*"stop"/.test(cueTask)) {
+        err('SubtitleCueTask has no cooperative stop guard — a cancelled fetch could publish into the next play');
+    }
+    if (!/pkg:\/source\/util\/SubtitleCues\.bs/.test(cueTaskXml)) {
+        err('SubtitleCueTask.xml does not include SubtitleCues.bs — SubtitleCuesParse would be an unresolved global on the device');
     }
 
     return ok;
@@ -5974,6 +6188,7 @@ async function main() {
     // silently no-op on device. Guard the contract here.
     if (!checkDirectPlayContract()) process.exit(1);
     if (!checkPlaybackProxyHeadersContract()) process.exit(1);
+    if (!checkCustomSubtitleRendererContract()) process.exit(1);
     if (!checkDeferredVideoPlayContract() || !checkScreenRuntimeHazards() || !checkScreenContract() || !checkScreensHidden() || !checkTileContract() || !checkPosterStatusContract() || !checkPosterFallbackContract() || !checkNoDuplicateScripts() || !checkStoreHandoffContract() || !checkLibraryCodecContract() || !checkMainSceneContract() || !checkSessionAuthorityContract() || !checkStremioProvisioningContract() || !checkAddonOrderingContract() || !checkAddonSyncTaskContract() || !checkStreamResolveTaskContract() || !checkEngineWarmupContract() || !checkTransportRetryContract() || !checkStaggeredSyncContract() || !checkNetDiagContract() || !checkDeviceCapContract() || !checkCodecPlaybackContract() || !checkHomeCatalogStalenessContract() || !checkTaskTeardownContract() || !checkHomeCatalogResultsAreIncremental() || !checkStopSignalContract() || !checkSubtitleMergeContract() || !checkWatchStatePushContract() || !checkHomeScreenContract() || !checkFilterBarContract() || !checkLibraryScreenContract() || !checkLibraryPutTaskContract() || !checkAddonsWriteTaskContract() || !checkLogoutTaskContract() || !checkSettingsPushContract() || !checkSettingsSectionsContract() || !checkTorrentProfileContract() || !checkCacheSizeContract() || !checkThemeContract() || !checkPosterScalingContract() || !checkPosterLoadSizePolicy() || !checkCompanionQrContract() || !checkSetupServerContract() || !checkDetailsMetaTypeContract() || !checkStreamFormatQueryContract() || !checkChannelCwPolicyContract() || !checkStreamTypeGateContract() || !checkDiscoverSourcesContract() || !checkMultiAddonSearchContract() || !checkStringMethodContract() || !checkMetaFieldCoercionContract() || !checkStringOfContract() || !checkI18nContract() || !checkNoUntranslatedLiterals() || !checkEpisodeSeriesBatchContract() || !checkStoreAddonValueContract() || !checkAddonJsonContract() || !checkSubtitlePlayGateContract() || !checkPreVideoIndicatorContract() || !checkPreVideoWaitLabelContract() || !checkNativeBufferingSuppressionContract() || !checkImageProxyDisabled()) {
         process.exit(1);
     }

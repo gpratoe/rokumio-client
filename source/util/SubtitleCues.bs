@@ -1,0 +1,189 @@
+' SubtitleCues.bs — SRT/WebVTT cue parsing for the custom subtitle renderer.
+'
+' The payload is a text file, not JSON, so Transport.GetRaw is the only network
+' entry point that can carry it: the JSON path would throw the body away on a
+' perfectly valid subtitle file.
+'
+' The parser deliberately keeps shape simple. A cue is a start time, an end
+' time, and text; styling inside VTT/SRT markup is stripped rather than honored,
+' because the renderer owns styling from the device's caption settings. Both
+' comma (SRT) and dot (WebVTT) fractional separators are accepted, and cue
+' settings after an end time are ignored.
+function SubtitleCuesParse(body as string) as object
+    cues = []
+    if body = "" then return cues
+
+    lines = body.Split(chr(10))
+    i = 0
+    while i < lines.Count()
+        line = SubtitleCueTrimLine(lines[i])
+        timing = SubtitleCueTiming(line)
+        if timing <> invalid
+            start = timing[0]
+            finish = timing[1]
+            if finish > start
+                textLines = []
+                i = i + 1
+                while i < lines.Count()
+                    nextLine = SubtitleCueTrimLine(lines[i])
+                    if nextLine = "" then exit while
+                    if SubtitleCueTiming(nextLine) <> invalid then exit while
+                    clean = SubtitleCueStripMarkup(nextLine)
+                    if clean <> "" then textLines.Push(clean)
+                    i = i + 1
+                end while
+                if textLines.Count() > 0 then
+                    cues.Push({
+                        start: start
+                        finish: finish
+                        text: SubtitleCueJoin(textLines, chr(10))
+                    })
+                end if
+            else
+                i = i + 1
+            end if
+        else
+            i = i + 1
+        end if
+    end while
+    return cues
+end function
+
+' A timing line looks like:
+'   00:00:01,000 --> 00:00:04,000
+'   00:01.500 --> 00:03.000 align:start line:0%
+' The arrow position is the only reliable delimiter; the left side is start,
+' the first whitespace-delimited token on the right is end.
+function SubtitleCueTiming(line as string) as dynamic
+    if line = invalid or line = "" then return invalid
+    arrow = InStr(1, line, "-->")
+    if arrow <= 0 then return invalid
+
+    startText = SubtitleCueTrimLine(line.Left(arrow - 1))
+    endText = SubtitleCueTrimLine(Mid(line, arrow + 3))
+    space = InStr(1, endText, " ")
+    if space > 0 then endText = SubtitleCueTrimLine(endText.Left(space - 1))
+
+    start = SubtitleCueTime(startText)
+    finish = SubtitleCueTime(endText)
+    if start = invalid or finish = invalid then return invalid
+    return [start, finish]
+end function
+
+' Seconds since the start of the stream. MM:SS and HH:MM:SS are both legal;
+' the fractional part is SRT's comma or WebVTT's dot.
+function SubtitleCueTime(text as string) as dynamic
+    value = SubtitleCueTrimLine(text)
+    if value = "" then return invalid
+
+    parts = value.Split(":")
+    if parts.Count() <> 2 and parts.Count() <> 3 then return invalid
+
+    hours = 0
+    minutes = 0
+    secondsText = ""
+    if parts.Count() = 3
+        hours = SubtitleCueLeadingInt(parts[0])
+        minutes = SubtitleCueLeadingInt(parts[1])
+        secondsText = parts[2]
+    else
+        minutes = SubtitleCueLeadingInt(parts[0])
+        secondsText = parts[1]
+    end if
+    if hours = invalid or minutes = invalid then return invalid
+
+    separator = InStr(1, secondsText, ",")
+    if separator <= 0 then separator = InStr(1, secondsText, ".")
+    seconds = 0
+    milliseconds = 0
+    if separator > 0
+        seconds = SubtitleCueLeadingInt(secondsText.Left(separator - 1))
+        milliseconds = SubtitleCueMilliseconds(Mid(secondsText, separator + 1))
+    else
+        seconds = SubtitleCueLeadingInt(secondsText)
+    end if
+    if seconds = invalid then return invalid
+
+    return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000.0
+end function
+
+function SubtitleCueLeadingInt(text as string) as dynamic
+    value = SubtitleCueTrimLine(text)
+    if value = "" then return invalid
+    number = 0
+    digits = 0
+    for i = 1 to Len(value)
+        code = Asc(Mid(value, i, 1))
+        if code < 48 or code > 57 then exit for
+        number = number * 10 + (code - 48)
+        digits = digits + 1
+    end for
+    if digits = 0 then return invalid
+    return number
+end function
+
+function SubtitleCueMilliseconds(text as string) as integer
+    digits = ""
+    for i = 1 to Len(text)
+        code = Asc(Mid(text, i, 1))
+        if code < 48 or code > 57 then exit for
+        digits = digits + Chr(code)
+    end for
+    if digits = "" then return 0
+    if Len(digits) = 1 then return Val(digits) * 100
+    if Len(digits) = 2 then return Val(digits) * 10
+    return Val(digits.Left(3))
+end function
+
+' Trim without disturbing words inside the line. A UTF-8 BOM is dropped when
+' it leads the first line of a file; CR is caught because 13 <= 32.
+function SubtitleCueTrimLine(text as string) as string
+    if text = invalid then return ""
+    first = 1
+    last = Len(text)
+    if last >= 3
+        if Asc(Mid(text, 1, 1)) = 239 and Asc(Mid(text, 2, 1)) = 187 and Asc(Mid(text, 3, 1)) = 191 then first = 4
+    end if
+    while first <= last and Asc(Mid(text, first, 1)) <= 32
+        first = first + 1
+    end while
+    while last >= first and Asc(Mid(text, last, 1)) <= 32
+        last = last - 1
+    end while
+    if last < first then return ""
+    return Mid(text, first, last - first + 1)
+end function
+
+' Inline markup is presentation noise here: the device's caption settings own
+' the rendering style. Angle tags (<i>, </b>, <c.color>) and ASS position
+' braces ({\an8}) are removed; entity text itself is left untouched.
+function SubtitleCueStripMarkup(text as string) as string
+    if text = invalid then return ""
+    result = ""
+    tagDepth = 0
+    braceDepth = 0
+    for i = 1 to Len(text)
+        ch = Mid(text, i, 1)
+        if ch = "<"
+            tagDepth = tagDepth + 1
+        else if tagDepth > 0
+            if ch = ">" then tagDepth = tagDepth - 1
+        else if ch = "{"
+            braceDepth = braceDepth + 1
+        else if braceDepth > 0
+            if ch = "}" then braceDepth = braceDepth - 1
+        else
+            result = result + ch
+        end if
+    end for
+    return SubtitleCueTrimLine(result)
+end function
+
+function SubtitleCueJoin(lines as object, separator as string) as string
+    result = ""
+    for each line in lines
+        if result <> "" then result = result + separator
+        result = result + line
+    end for
+    return result
+end function

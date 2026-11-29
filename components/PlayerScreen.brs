@@ -23,13 +23,14 @@
 '
 ' Subtitle captions are fetched off-thread (SubtitleLoaderTask) from an add-on
 ' advertising the "subtitles" resource (OpenSubtitles v3 is the built-in, an
-' installed add-on wins) and attached to the video through SubtitleTracks /
-' SubtitleConfig. The per-video caption mode is forced on so a device captions
-' setting cannot keep them hidden, and a track list already in hand when the
-' stream starts rides on the ContentNode (Roku's documented home for
-' SubtitleTracks) before play. The native Options dialog lists Off + every
-' track from SubtitleTracks, so the Roku OS owns track selection from there.
-' Auto-pick is by device locale, else English, else the first track.
+' installed add-on wins). A track list already in hand when the stream starts
+' rides on the ContentNode before play, so the native Options dialog still
+' lists Off + every track. The selected track's cue file is fetched and parsed
+' by SubtitleCueTask and painted by a non-focusable SceneGraph overlay. The
+' per-video caption mode starts Off so the native renderer does not double-paint
+' those cues; turning captions on in Options hides the custom overlay and leaves
+' the platform's exact styling as the fallback. Auto-pick is by device locale,
+' else English, else the first track.
 '
 ' Params: { stream, serverAddress, metaType, metaId, videoId, season, episode,
 '           position, name, poster, logo }.
@@ -63,11 +64,16 @@ sub init()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
 
+    InitCustomSubtitles()
+
     ' Observed here rather than in CreateVideo: this screen is a static child
     ' that survives every pop, so CreateVideo runs once per play and observing
     ' there would re-observe the same two fields on each one.
     m.video.ObserveField("state", "onVideoStateChanged")
     m.video.ObserveField("bufferingStatus", "onBufferingStatusChanged")
+    m.video.ObserveField("position", "onVideoPositionChanged")
+    if m.video.HasField("globalCaptionMode") then m.video.ObserveField("globalCaptionMode", "onCaptionModeChanged")
+    if m.video.HasField("subtitleTrack") then m.video.ObserveField("subtitleTrack", "onSubtitleTrackChanged")
 
     m.resolveTask = invalid
     m.subtitleTask = invalid
@@ -81,6 +87,17 @@ sub init()
     m.subtitleReached = 0
     m.subtitleTried = 0
     m.subtitlePicker = SubtitlesStore(invalid)
+
+    ' Custom subtitle renderer state. CaptionStyle.bs supplies the look, the cue
+    ' Task supplies one parsed track, and the position observer decides which
+    ' cue is live. None of it owns focus or intercepts a remote key.
+    m.subtitleCueTask = invalid
+    m.subtitleCueUrl = ""
+    m.subtitleCues = []
+    m.activeCueIndex = -1
+    m.customCaptionActive = false
+    m.nativeCaptionsActive = false
+    m.captionStyle = CaptionStyleDefaults()
 
     ' The tick boundary StartPlayback defers `control = "play"` across. Observed
     ' here rather than in CreateVideo so it is armed exactly once, and armed
@@ -844,11 +861,16 @@ sub onSubtitleResult()
     if not MoreSubtitleCandidates() then DrainSettled()
 end sub
 
-sub CancelSubtitles()
+sub CancelSubtitles(cancelCustom = false as boolean)
     m.subtitleCandidates = []
     m.subtitleCursor = 0
     m.subtitleParams = invalid
     m.subtitleAsked = ""
+    ' The play-kick budget also calls this to stop an over-long PROVIDER drain.
+    ' A track that already landed may have a cue fetch in flight, and killing
+    ' that here would play the video with no subtitles at all. Only a real exit
+    ' (or the node reset) tears the custom renderer down.
+    if cancelCustom then CancelCustomSubtitles()
     ' A held kick waiting on this drain must not fire into a play that is ending
     ' (OnExit) — the node is static and would outlive it.
     m.playArmed = false
@@ -926,11 +948,12 @@ sub ApplySubtitleIndex(content as object)
 
     content.subtitleConfig = { TrackName: selected }
     SelectSubtitleTrack(selected)
-    ' Force captions on only now, once a track with a real URL is confirmed
-    ' selected. Turning captions on over a list the platform cannot load is how
-    ' the player ends up in a caption state it cannot leave: the Options dialog
-    ' shows entries, every one fails to render, and there is no path back.
-    SetCaptionMode("on")
+    ' The custom overlay renders this track; the native renderer is held Off so
+    ' the same line is not painted twice. Native captions are still one Options
+    ' press away — if the user turns them on, onCaptionModeChanged hides the
+    ' overlay and the platform's renderer takes over with its exact styling.
+    SetCaptionMode("off")
+    LoadSubtitleCues(selected)
 end sub
 
 ' The TrackName URL of the picked raw track — the same URL BuildSubtitleTracks
@@ -945,6 +968,475 @@ function SelectedSubtitleTrack() as string
     if url = "" and rawTrack.DoesExist("downloadUrl") and rawTrack.downloadUrl <> invalid then url = rawTrack.downloadUrl
     return url
 end function
+
+' ---------------------------------------------------------------------------
+' Custom subtitle renderer.
+'
+' The native player keeps ownership of the stream, the remote, and the Options
+' dialog. This overlay is only a set of non-focusable SceneGraph nodes painted
+' after the Video, driven by Video.position and fed by SubtitleCueTask. Nothing
+' here calls SetFocus or consumes a key, so Up/Down/Left/Right/* still reach the
+' platform. If the user turns native captions on in Options, the mode observer
+' hides this group and the platform's own renderer takes over.
+'
+' CaptionStyle.bs is the single source of truth for the custom overlay look.
+' It currently paints white Liberation Sans Bold with a sharp black shadow and
+' no plate; changing that file restyles every cue. Roku's own renderer is never
+' given a captionStyle override, so the native fallback stays exact.
+sub InitCustomSubtitles()
+    m.subtitleOverlay = m.top.FindNode("subtitleOverlay")
+    m.subtitleContentGroup = m.top.FindNode("subtitleContentGroup")
+    m.captionFont = m.top.FindNode("captionFont")
+    m.subtitleWindow = m.top.FindNode("subtitleWindow")
+    m.subtitleLineGroups = [
+        m.top.FindNode("subtitleLine1Group")
+        m.top.FindNode("subtitleLine2Group")
+        m.top.FindNode("subtitleLine3Group")
+    ]
+    m.subtitleLines = [
+        m.top.FindNode("subtitleLine1")
+        m.top.FindNode("subtitleLine2")
+        m.top.FindNode("subtitleLine3")
+    ]
+    m.subtitleShadows = [
+        m.top.FindNode("subtitleLine1Shadow")
+        m.top.FindNode("subtitleLine2Shadow")
+        m.top.FindNode("subtitleLine3Shadow")
+    ]
+    m.subtitleBackgrounds = [
+        m.top.FindNode("subtitleLine1Bg")
+        m.top.FindNode("subtitleLine2Bg")
+        m.top.FindNode("subtitleLine3Bg")
+    ]
+    m.subtitleCues = []
+    m.subtitleCueUrl = ""
+    m.activeCueIndex = -1
+    m.customCaptionActive = false
+    m.nativeCaptionsActive = false
+    if m.captionStyle = invalid then m.captionStyle = CaptionStyleDefaults()
+
+    ' Hidden Label + Font used only for text measurement. roFontRegistry is a
+    ' MAIN|TASK-only component, so it cannot be created here on the render
+    ' thread; a SceneGraph Label reports its rendered size via boundingRect().
+    m.captionMeasureLabel = CreateObject("roSGNode", "Label")
+    if m.captionMeasureLabel <> invalid
+        m.captionMeasureLabel.width = 0
+        m.captionMeasureLabel.height = 0
+        m.captionMeasureLabel.horizAlign = "left"
+        m.captionMeasureLabel.vertAlign = "top"
+        m.captionMeasureLabel.wrap = false
+        m.captionMeasureLabel.translation = [0, 0]
+    end if
+
+    UpdateCaptionMeasureFont()
+    ApplyCaptionStyle()
+    HideCustomSubtitles()
+end sub
+
+' Keep the hidden Label's Font in step with the visible caption Font, then use
+' boundingRect() for the real line height. CaptionBoxWidth reuses the same Label
+' to measure each cue line. No roFontRegistry: it is not available on RENDER.
+sub UpdateCaptionMeasureFont()
+    if m.captionStyle = invalid then return
+    label = m.captionMeasureLabel
+    if label = invalid then return
+
+    if m.captionMeasureFont = invalid then m.captionMeasureFont = CreateObject("roSGNode", "Font")
+    if m.captionMeasureFont <> invalid
+        if m.captionStyle.fontUri <> invalid then m.captionMeasureFont.uri = m.captionStyle.fontUri
+        m.captionMeasureFont.size = m.captionStyle.fontSize
+        label.font = m.captionMeasureFont
+    end if
+    m.captionStyle.measureLabel = label
+
+    label.width = 0
+    label.height = 0
+    label.text = "Ag"
+    try
+        rect = label.boundingRect()
+        if rect <> invalid and rect.height <> invalid and rect.height > 0 then m.captionStyle.fontLineHeight = Int(rect.height)
+    catch e
+        ' Keep the ratio fallback; measurement must never break rendering.
+    end try
+    label.text = ""
+end sub
+
+sub ApplyCaptionStyle()
+    style = m.captionStyle
+    if style = invalid then return
+
+    geometry = CaptionGeometry(style)
+    stackHeight = geometry.maxLines * geometry.lineHeight + (geometry.maxLines - 1) * geometry.gap
+
+    ' The shared Font node and the wrapper Group are the two central levers:
+    ' font changes come from CaptionStyleDefaults, and yOffset moves every row
+    ' together without touching the per-line translations.
+    if m.captionFont <> invalid
+        if style.fontUri <> invalid then m.captionFont.uri = style.fontUri
+        m.captionFont.size = style.fontSize
+    end if
+    if m.subtitleContentGroup <> invalid
+        m.subtitleContentGroup.translation = [0, geometry.yOffset]
+    end if
+
+    if m.subtitleWindow <> invalid
+        m.subtitleWindow.translation = [geometry.left, geometry.bottomY - stackHeight - geometry.gap]
+        m.subtitleWindow.width = geometry.maxWidth
+        m.subtitleWindow.height = stackHeight + geometry.gap * 2
+        m.subtitleWindow.color = style.windowColor
+        m.subtitleWindow.opacity = style.windowOpacity
+    end if
+
+    if m.subtitleLineGroups <> invalid
+        for i = 1 to m.subtitleLineGroups.Count()
+            group = m.subtitleLineGroups[i - 1]
+            if group <> invalid
+                group.translation = [geometry.left, geometry.bottomY - stackHeight + (i - 1) * (geometry.lineHeight + geometry.gap)]
+            end if
+        end for
+    end if
+
+    if m.subtitleBackgrounds <> invalid
+        for each background in m.subtitleBackgrounds
+            if background <> invalid
+                background.color = style.backgroundColor
+                background.opacity = style.backgroundOpacity
+                background.height = geometry.lineHeight
+                background.width = 0
+                background.translation = [0, 0]
+            end if
+        end for
+    end if
+
+    if m.subtitleLines <> invalid
+        for each label in m.subtitleLines
+            if label <> invalid
+                label.color = style.textColor
+                label.opacity = style.textOpacity
+                ' Label exposes a Font node, not fontUri/fontSize fields. The
+                ' XML gives every label the bundled Liberation Sans Bold Font
+                ' node; changing that node's size is what resizes the glyphs.
+                if label.font <> invalid then label.font.size = style.fontSize
+                label.height = geometry.lineHeight
+                label.width = geometry.maxWidth
+                label.translation = [0, 0]
+            end if
+        end for
+    end if
+
+    if m.subtitleShadows <> invalid
+        for each shadow in m.subtitleShadows
+            if shadow <> invalid
+                shadow.color = style.shadowColor
+                shadow.opacity = style.shadowOpacity
+                if shadow.font <> invalid then shadow.font.size = style.fontSize
+                shadow.height = geometry.lineHeight
+                shadow.width = geometry.maxWidth
+                ' PaintSubtitleCue owns the x translation: it centres the shadow
+                ' with the matching text box, then adds the effect offset.
+            end if
+        end for
+    end if
+
+    ' The next position tick repaints the live cue with the new style.
+    m.activeCueIndex = -1
+end sub
+
+' Fetch the selected track's cue file. The provider drain only returns track
+' metadata, so this is a second, independent load — deliberately after the
+' native track list has been placed on the content node, never in place of it.
+sub LoadSubtitleCues(url as string)
+    if url = "" then
+        CancelCustomSubtitles()
+        return
+    end if
+    if url = m.subtitleCueUrl and m.subtitleCues.Count() > 0
+        RenderSubtitleAt(CurrentVideoPosition())
+        return
+    end if
+
+    if m.subtitleCueTask <> invalid
+        stale = m.subtitleCueTask
+        m.subtitleCueTask = invalid
+        AsyncTask_Reap(stale, m.top, true)
+    end if
+
+    m.subtitleCueUrl = url
+    m.subtitleCues = []
+    m.activeCueIndex = -1
+    HideCustomSubtitles()
+
+    task = AsyncTask_Launch(m.top, "SubtitleCueTask", "onSubtitleCueResult", { url: url }, "playerSubtitleCues")
+    m.subtitleCueTask = task
+end sub
+
+sub onSubtitleCueResult()
+    if m.subtitleCueTask = invalid then return
+    task = m.subtitleCueTask
+    m.subtitleCueTask = invalid
+    result = task.result
+    if result = invalid then return
+    AsyncTask_Reap(task, m.top, false)
+
+    ' A cancelled load can still land after a newer one was started. Its url
+    ' identifies which play/track it belongs to; only the current one paints.
+    if result.url <> invalid and result.url <> m.subtitleCueUrl then return
+    if result.ok <> true
+        print "[subs] cue load failed for " ; RedactUrl(m.subtitleCueUrl) ; ": " ; result.error
+        HideCustomSubtitles()
+        return
+    end if
+    if result.cues = invalid or result.cues.Count() = 0
+        HideCustomSubtitles()
+        return
+    end if
+
+    m.subtitleCues = result.cues
+    m.activeCueIndex = -1
+    if not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+' The renderer has no clock of its own: video.position is the clock, including
+' seeks, pause, and recovery reopens. notificationInterval is set to 0.25s in
+' CustomizeVideoNode so a cue boundary is hit within a frame or two.
+sub onVideoPositionChanged()
+    RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+function CurrentVideoPosition() as dynamic
+    if m.video = invalid then return 0
+    if not m.video.HasField("position") then return 0
+    position = m.video.position
+    if position = invalid then return 0
+    return position
+end function
+
+' Native captions are the fallback, not a second painter. globalCaptionMode is
+' the per-video switch the Options dialog writes; "On" means the platform has
+' taken over and this overlay must stand down until the mode goes back to Off.
+function NativeCaptionsOn() as boolean
+    if m.video = invalid then return false
+    if not m.video.HasField("globalCaptionMode") then return false
+    mode = m.video.globalCaptionMode
+    if mode = invalid then return false
+    return LCase(mode.ToStr()) = "on"
+end function
+
+sub onCaptionModeChanged()
+    if m.video = invalid then return
+    if NativeCaptionsOn()
+        m.nativeCaptionsActive = true
+        HideCustomSubtitles()
+        return
+    end if
+    m.nativeCaptionsActive = false
+    RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+' Track selection remains the platform's: the Options dialog writes the chosen
+' TrackName (a URL) to Video.subtitleTrack. Mirror it into the custom renderer
+' so the two stay in step when native captions are off.
+sub onSubtitleTrackChanged()
+    if m.video = invalid then return
+    if not m.video.HasField("subtitleTrack") then return
+    track = m.video.subtitleTrack
+    if track = invalid or track = "" then
+        HideCustomSubtitles()
+        return
+    end if
+    ' Load even while native captions are on: the user may switch tracks in
+    ' Options and only afterwards turn the native renderer off. Keeping the
+    ' custom cue set in step means it resumes on the SAME track.
+    LoadSubtitleCues(track.ToStr())
+    if NativeCaptionsOn() then HideCustomSubtitles()
+end sub
+
+function CurrentSubtitleTrack() as string
+    if m.video = invalid then return ""
+    if not m.video.HasField("subtitleTrack") then return ""
+    track = m.video.subtitleTrack
+    if track = invalid then return ""
+    return track.ToStr()
+end function
+
+sub RenderSubtitleAt(position as dynamic)
+    if m.subtitleOverlay = invalid then return
+    if NativeCaptionsOn()
+        HideCustomSubtitles()
+        return
+    end if
+    if m.subtitleCues = invalid or m.subtitleCues.Count() = 0
+        HideCustomSubtitles()
+        return
+    end if
+
+    index = CueIndexAt(position)
+    if index < 0
+        HideCustomSubtitles()
+        return
+    end if
+    if index = m.activeCueIndex and m.customCaptionActive then return
+
+    m.activeCueIndex = index
+    PaintSubtitleCue(m.subtitleCues[index])
+end sub
+
+function CueIndexAt(position as dynamic) as integer
+    if position = invalid then return -1
+    if m.subtitleCues = invalid then return -1
+    count = m.subtitleCues.Count()
+    for i = 0 to count - 1
+        cue = m.subtitleCues[i]
+        if cue <> invalid and cue.start <> invalid and cue.finish <> invalid
+            if position >= cue.start and position < cue.finish then return i
+        end if
+    end for
+    return -1
+end function
+
+sub PaintSubtitleCue(cue as object)
+    if cue = invalid then return
+    lines = SubtitleRenderLines(cue.text)
+    if lines.Count() = 0
+        HideCustomSubtitles()
+        return
+    end if
+
+    style = m.captionStyle
+    geometry = CaptionGeometry(style)
+    shadowsEnabled = false
+    shadowOffsetX = 0
+    shadowOffsetY = 0
+    if style <> invalid
+        if style.shadowOffsetX <> invalid then shadowOffsetX = style.shadowOffsetX
+        if style.shadowOffsetY <> invalid then shadowOffsetY = style.shadowOffsetY
+        if shadowOffsetX <> 0 or shadowOffsetY <> 0 then shadowsEnabled = true
+    end if
+
+    lineCount = lines.Count()
+    if lineCount > geometry.maxLines then lineCount = geometry.maxLines
+
+    for i = 1 to geometry.maxLines
+        group = invalid
+        label = invalid
+        shadow = invalid
+        background = invalid
+        if m.subtitleLineGroups <> invalid and i <= m.subtitleLineGroups.Count() then group = m.subtitleLineGroups[i - 1]
+        if m.subtitleLines <> invalid and i <= m.subtitleLines.Count() then label = m.subtitleLines[i - 1]
+        if m.subtitleShadows <> invalid and i <= m.subtitleShadows.Count() then shadow = m.subtitleShadows[i - 1]
+        if m.subtitleBackgrounds <> invalid and i <= m.subtitleBackgrounds.Count() then background = m.subtitleBackgrounds[i - 1]
+
+        if i <= lineCount
+            text = lines[i - 1]
+            boxWidth = CaptionBoxWidth(text, style)
+            boxX = Int((geometry.maxWidth - boxWidth) / 2)
+            ' Rows are anchored to the bottom and stack upwards with no gap,
+            ' like the native renderer: adjacent background plates touch.
+            rowY = geometry.bottomY - (lineCount - i + 1) * geometry.lineHeight - (lineCount - i) * geometry.gap
+            if group <> invalid then group.translation = [geometry.left, rowY]
+
+            ' Label, shadow and background share one box and one translation.
+            ' That is what keeps the dark rectangle centred behind the text at
+            ' any cue length, instead of starting at the group's left edge.
+            if label <> invalid
+                label.text = text
+                label.width = boxWidth
+                label.height = geometry.lineHeight
+                label.translation = [boxX, 0]
+                label.visible = true
+            end if
+            if background <> invalid
+                background.width = boxWidth
+                background.height = geometry.lineHeight
+                background.translation = [boxX, 0]
+                background.visible = true
+            end if
+            if shadow <> invalid
+                shadow.text = text
+                shadow.width = boxWidth
+                shadow.height = geometry.lineHeight
+                shadow.translation = [boxX + shadowOffsetX, shadowOffsetY]
+                shadow.visible = shadowsEnabled
+            end if
+        else
+            if label <> invalid
+                label.text = ""
+                label.visible = false
+            end if
+            if shadow <> invalid
+                shadow.text = ""
+                shadow.visible = false
+            end if
+            if background <> invalid then background.visible = false
+        end if
+    end for
+
+    m.subtitleOverlay.visible = true
+    m.customCaptionActive = true
+end sub
+
+function SubtitleRenderLines(text as dynamic) as object
+    lines = []
+    if text = invalid then return lines
+    parts = StringOf(text).Split(chr(10))
+    limit = 3
+    if m.captionStyle <> invalid and m.captionStyle.maxLines <> invalid then limit = m.captionStyle.maxLines
+    if limit > 3 then limit = 3
+    if limit < 1 then limit = 1
+
+    rawLines = []
+    for each part in parts
+        clean = part.Trim()
+        if clean <> "" then rawLines.Push(clean)
+    end for
+
+    maxChars = CaptionMaxChars(m.captionStyle)
+    for each raw in rawLines
+        wrapped = CaptionWrapLine(raw, maxChars)
+        for each piece in wrapped
+            lines.Push(piece)
+        end for
+    end for
+
+    if lines.Count() > limit
+        compact = []
+        for i = 0 to limit - 2
+            compact.Push(lines[i])
+        end for
+        tail = ""
+        for i = limit - 1 to lines.Count() - 1
+            if tail <> "" then tail = tail + " "
+            tail = tail + lines[i]
+        end for
+        compact.Push(tail)
+        lines = compact
+    end if
+    return lines
+end function
+
+function SubtitleBackgroundWidth(text as string) as integer
+    return CaptionBoxWidth(text, m.captionStyle)
+end function
+
+sub HideCustomSubtitles()
+    m.activeCueIndex = -1
+    m.customCaptionActive = false
+    if m.subtitleOverlay <> invalid then m.subtitleOverlay.visible = false
+end sub
+
+' Teardown shared by OnExit and ResetVideoNode. STOP reaches the Task before
+' the node is removed, so a blocked cue fetch cannot wake up on the next play.
+sub CancelCustomSubtitles()
+    if m.subtitleCueTask <> invalid
+        task = m.subtitleCueTask
+        m.subtitleCueTask = invalid
+        AsyncTask_Reap(task, m.top, true)
+    end if
+    m.subtitleCueUrl = ""
+    m.subtitleCues = []
+    m.nativeCaptionsActive = false
+    HideCustomSubtitles()
+end sub
 
 ' The content node currently driving the player, or invalid before StartPlayback.
 function CurrentContent() as object
@@ -1031,6 +1523,11 @@ sub CustomizeVideoNode()
     ' already opted out when it would otherwise appear. It does not depend on
     ' trickPlayBar, so it cannot live below that guard.
     SuppressNativeBufferingUi()
+
+    ' The renderer follows video.position instead of running its own clock, so
+    ' it needs position notifications faster than the 0.5s Video default. 0.25s
+    ' is also the granularity the eventual sync controls will use.
+    if m.video.HasField("notificationInterval") then m.video.notificationInterval = 0.25
 
     ' trickPlayBar is a member READ, and a read of a member the running Roku OS
     ' does not have THROWS — where a set of a missing member (see
@@ -1323,6 +1820,7 @@ sub onVideoStateChanged()
         if code <> 0 then message = Fill(Lang("player", "playbackFailedCode"), { message: message, code: Str(code).Trim() })
         m.status.text = message
         HideBuffering()
+        HideCustomSubtitles()
         LogVideoError()
     else if state = "buffering"
         ' The platform's own buffering UI (wheel + bars) is suppressed in favor of
@@ -1339,6 +1837,7 @@ sub onVideoStateChanged()
         PublishWatchState()
     else if state = "finished" or state = "stopped"
         HideBuffering()
+        HideCustomSubtitles()
     end if
 end sub
 
@@ -1446,7 +1945,7 @@ end function
 ' Scene and survive the pop, so the next play re-arms them in CreateVideo.
 function OnExit() as void
     CancelResolve()
-    CancelSubtitles()
+    CancelSubtitles(true)
     SavePosition()
     ResetVideoNode()
 end function
@@ -1488,6 +1987,7 @@ sub ResetVideoNode()
     m.video.control = "stop"
     m.video.content = invalid
     ClearSubtitleTrack()
+    CancelCustomSubtitles()
     HideBuffering()
 end sub
 

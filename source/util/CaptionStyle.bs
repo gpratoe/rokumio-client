@@ -1,0 +1,155 @@
+' CaptionStyle.bs — the single source of truth for the custom subtitle look.
+'
+' Edit CaptionStyleDefaults() to change the font, size, colors, opacities,
+' shadow, row count or vertical position. Device caption settings are not read
+' here: native captions remain the exact fallback because the app never writes
+' Video.captionStyle, leaving Roku to own that styling itself.
+
+' Convenience accessor for callers that only need the bundled font path.
+function CaptionFontUri() as string
+    return CaptionStyleDefaults().fontUri
+end function
+
+function CaptionStyleDefaults() as object
+    return {
+        ' Font and text.
+        fontUri: "pkg:/fonts/LiberationSans-Bold.ttf"
+        fontSize: 48
+        textColor: "0xFFFFFFFF"
+        textOpacity: 1.0
+
+        ' Optional plates. Both are off for the Netflix-like default; change
+        ' these to add a per-line background or a full caption window later.
+        backgroundColor: "0x000000FF"
+        backgroundOpacity: 0.0
+        windowColor: "0x000000FF"
+        windowOpacity: 0.0
+
+        ' Opaque black edge, right and slightly down, giving a subtle 3D lift.
+        shadowColor: "0x000000FF"
+        shadowOpacity: 1.0
+        shadowOffsetX: 4
+        shadowOffsetY: 2
+
+        ' Layout. subtitleYOffset shifts the whole caption group; positive is
+        ' lower on screen, negative is higher.
+        subtitleYOffset: 0
+        maxLines: 3
+
+        ' Runtime measurement state, filled in by PlayerScreen.
+        ' roFontRegistry is MAIN|TASK-only, so text is measured with a hidden
+        ' SceneGraph Label's boundingRect() on the render thread.
+        measureLabel: invalid
+        fontLineHeight: 0
+    }
+end function
+
+' The renderer works in the 1920x1080 SceneGraph coordinate system. Keeping the
+' row height, gap and box width here makes the overlay follow CaptionStyleDefaults
+' instead of hard-coding a fixed box.
+function CaptionGeometry(style as object) as object
+    fontSize = 48
+    yOffset = 0
+    if style <> invalid
+        if style.fontSize <> invalid then fontSize = style.fontSize
+        if style.subtitleYOffset <> invalid then yOffset = style.subtitleYOffset
+    end if
+
+    ' Rows touch so an enabled background plate reads as one block. The
+    ' measured Liberation Sans line height is used when available; the ratio is
+    ' only a unit-test fallback.
+    lineHeight = Int(fontSize * 1.20)
+    if style <> invalid and style.fontLineHeight <> invalid
+        if style.fontLineHeight > 0 then lineHeight = style.fontLineHeight
+    end if
+    gap = 0
+
+    maxLines = 3
+    if style <> invalid and style.maxLines <> invalid then maxLines = style.maxLines
+    if maxLines > 3 then maxLines = 3
+    if maxLines < 1 then maxLines = 1
+
+    return {
+        fontSize: fontSize
+        yOffset: yOffset
+        lineHeight: lineHeight
+        gap: gap
+        left: 80
+        maxWidth: 1760
+        bottomY: 1032
+        maxLines: maxLines
+    }
+end function
+
+' SceneGraph Label has no direct measure-text field, but boundingRect() reports
+' the rendered width when width is 0. PlayerScreen supplies a hidden Label with
+' the same Liberation Sans Bold Font node; use its real advance width when
+' available so the background hugs the glyphs. The estimate is a fallback only.
+function CaptionBoxWidth(text as string, style as object) as integer
+    geometry = CaptionGeometry(style)
+    if text = invalid then text = ""
+
+    padding = Int(geometry.fontSize * 0.08)
+    if padding < 4 then padding = 4
+    maxTextWidth = geometry.maxWidth - padding * 2
+    if maxTextWidth < 1 then maxTextWidth = 1
+
+    width = 0
+    label = invalid
+    if style <> invalid then label = style.measureLabel
+    if label <> invalid
+        try
+            label.width = 0
+            label.height = 0
+            label.text = text
+            rect = label.boundingRect()
+            if rect <> invalid and rect.width <> invalid then width = rect.width
+        catch e
+            width = 0
+        end try
+    end if
+    if width <= 0 then width = text.Len() * geometry.fontSize * 0.52
+
+    ' Small side padding, not a full-font-size margin. Label, shadow and
+    ' background all receive this same box, so their centres still agree.
+    width = width + padding * 2
+    if width > geometry.maxWidth then width = geometry.maxWidth
+    minimum = Int(geometry.fontSize * 1.20)
+    if width < minimum then width = minimum
+    return Int(width)
+end function
+
+function CaptionMaxChars(style as object) as integer
+    geometry = CaptionGeometry(style)
+    perChar = geometry.fontSize * 0.52
+    if perChar < 1 then perChar = 1
+
+    chars = Int((geometry.maxWidth - geometry.fontSize) / perChar)
+    if chars < 8 then chars = 8
+    return chars
+end function
+
+' Wrap on word boundaries before handing a cue to the renderer. Without this,
+' a longer line would wrap inside a single fixed-height row and overlap the one
+' below it now that the font is larger.
+function CaptionWrapLine(text as string, maxChars as integer) as object
+    lines = []
+    if text = "" then return lines
+    if maxChars < 1 then maxChars = 80
+
+    current = ""
+    for each word in text.Split(" ")
+        if word = "" then continue for
+        candidate = word
+        if current <> "" then candidate = current + " " + word
+        if candidate.Len() > maxChars and current <> ""
+            lines.Push(current)
+            current = word
+        else
+            current = candidate
+        end if
+    end for
+    if current <> "" then lines.Push(current)
+    if lines.Count() = 0 then lines.Push(text)
+    return lines
+end function
