@@ -941,7 +941,7 @@ sub ApplySubtitleIndex(content as object)
         SetCaptionMode("off")
         ClearSubtitleTrack()
         LoadSubtitleCues(selected)
-        UpdateCaptionFontForSubtitle("")
+        UpdateCaptionFontForSubtitle()
         return
     end if
 
@@ -950,7 +950,7 @@ sub ApplySubtitleIndex(content as object)
         SetCaptionMode("On")
         LoadSubtitleCues("")
         HideCustomSubtitles()
-        UpdateCaptionFontForSubtitle("")
+        UpdateCaptionFontForSubtitle()
         return
     end if
 
@@ -960,7 +960,7 @@ sub ApplySubtitleIndex(content as object)
         SetCaptionMode("off")
         ClearSubtitleTrack()
         LoadSubtitleCues("")
-        UpdateCaptionFontForSubtitle("")
+        UpdateCaptionFontForSubtitle()
         return
     end if
 
@@ -970,7 +970,7 @@ sub ApplySubtitleIndex(content as object)
     SetCaptionMode("off")
     ClearSubtitleTrack()
     LoadSubtitleCues("")
-    UpdateCaptionFontForSubtitle("")
+    UpdateCaptionFontForSubtitle()
 end sub
 
 ' The TrackName URL of the picked raw track — the same URL BuildSubtitleTracks
@@ -1090,17 +1090,18 @@ function CurrentSubtitleLangKey() as string
     return ""
 end function
 
-sub UpdateCaptionFontForSubtitle(sampleText = "" as string)
+sub UpdateCaptionFontForSubtitle()
     try
         langKey = CurrentSubtitleLangKey()
-        uri = ResolveCaptionFontUri(langKey, sampleText)
+        uri = ResolveCaptionFontUri(langKey)
         if uri = invalid or uri = "" then uri = CaptionDefaultFontUri()
         if uri <> m.activeCaptionFontUri
+            print "[subdbg] font change lang="; langKey; " uri="; uri; " old="; m.activeCaptionFontUri
             ApplyCaptionFont(uri)
             ApplyCaptionStyle()
         end if
     catch e
-        ' Font selection must never block subtitle rendering.
+        print "[subdbg] UpdateCaptionFontForSubtitle error"; e
     end try
 end sub
 
@@ -1109,19 +1110,22 @@ sub ApplyCaptionFont(fontUri as string)
     m.activeCaptionFontUri = fontUri
 
     useSystem = CaptionFontIsSystem(fontUri)
+    systemRole = "MediumBoldSystemFont"
+    if useSystem then systemRole = CaptionSystemFontNodeRole(fontUri)
+
     if m.captionFont <> invalid
         if useSystem
             m.captionFont.uri = ""
-            if m.captionFont.HasField("role") then m.captionFont.role = "font"
+            if m.captionFont.HasField("role") then m.captionFont.role = systemRole
         else
-            m.captionFont.uri = fontUri
             if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = fontUri
         end if
         if m.captionStyle <> invalid and m.captionStyle.fontSize <> invalid then m.captionFont.size = m.captionStyle.fontSize
     end if
 
     ' Use shared Font nodes for both bundled and system fallback so size stays
-    ' controlled by CaptionStyle. System fallback uses role="font" with no uri.
+    ' controlled by CaptionStyle. System fallback uses a Font node role with no uri.
     if m.subtitleLines <> invalid
         for each label in m.subtitleLines
             if label <> invalid then label.font = m.captionFont
@@ -1137,10 +1141,10 @@ sub ApplyCaptionFont(fontUri as string)
     if m.captionMeasureFont <> invalid
         if useSystem
             m.captionMeasureFont.uri = ""
-            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = "font"
+            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = systemRole
         else
-            m.captionMeasureFont.uri = fontUri
             if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = ""
+            m.captionMeasureFont.uri = fontUri
         end if
         if m.captionStyle <> invalid and m.captionStyle.fontSize <> invalid then m.captionMeasureFont.size = m.captionStyle.fontSize
     end if
@@ -1210,6 +1214,7 @@ end sub
 sub ApplyCaptionStyle()
     style = m.captionStyle
     if style = invalid then return
+    print "[subdbg] ApplyCaptionStyle painting="; m.paintingSubtitle; " activeCue="; m.activeCueIndex; " font="; m.activeCaptionFontUri
 
     geometry = CaptionGeometry(style)
     stackHeight = geometry.maxLines * geometry.lineHeight + (geometry.maxLines - 1) * geometry.gap
@@ -1217,18 +1222,17 @@ sub ApplyCaptionStyle()
     ' Style-only: PaintSubtitleCue owns per-line layout (group/label/bg/shadow
     ' translations, widths, and text). This avoids partial-reset frames.
     if m.captionFont <> invalid
-        if style.fontUri <> invalid then m.captionFont.uri = style.fontUri
         activeUri = m.activeCaptionFontUri
-        if activeUri <> invalid and activeUri <> "" and activeUri <> style.fontUri
-            if CaptionFontIsSystem(activeUri)
-                m.captionFont.uri = ""
-                if m.captionFont.HasField("role") then m.captionFont.role = "font"
-            else
-                m.captionFont.uri = activeUri
-                if m.captionFont.HasField("role") then m.captionFont.role = ""
-            end if
-        else
+        if activeUri = invalid or activeUri = "" then activeUri = style.fontUri
+        if activeUri <> invalid and CaptionFontIsSystem(activeUri)
+            m.captionFont.uri = ""
+            if m.captionFont.HasField("role") then m.captionFont.role = CaptionSystemFontNodeRole(activeUri)
+        else if activeUri <> invalid and activeUri <> ""
             if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = activeUri
+        else if style.fontUri <> invalid
+            if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = style.fontUri
         end if
         m.captionFont.size = style.fontSize
     end if
@@ -1280,6 +1284,7 @@ sub ApplyCaptionStyle()
     if m.paintingSubtitle <> true
         m.activeCueIndex = -1
         if m.subtitleCues <> invalid and m.subtitleCues.Count() > 0 and not NativeCaptionsOn()
+            print "[subdbg] ApplyCaptionStyle -> repaint"
             RenderSubtitleAt(CurrentVideoPosition())
         end if
     end if
@@ -1348,11 +1353,7 @@ sub onSubtitleCueResult()
 
     m.subtitleCues = result.cues
     m.activeCueIndex = -1
-    sampleText = ""
-    if m.subtitleCues.Count() > 0 and m.subtitleCues[0] <> invalid and m.subtitleCues[0].DoesExist("text")
-        sampleText = m.subtitleCues[0].text.ToStr()
-    end if
-    UpdateCaptionFontForSubtitle(sampleText)
+    UpdateCaptionFontForSubtitle()
     if not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
 end sub
 
@@ -1428,7 +1429,7 @@ sub onSubtitleTrackChanged()
         m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
         m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
     end if
-    UpdateCaptionFontForSubtitle("")
+    UpdateCaptionFontForSubtitle()
 end sub
 
 function SubtitleRawIndexForTrackName(trackName as string) as integer
@@ -1469,6 +1470,7 @@ sub RenderSubtitleAt(position as dynamic)
     if index = m.activeCueIndex and m.customCaptionActive then return
 
     m.activeCueIndex = index
+    print "[subdbg] RenderSubtitleAt pos="; position; " index="; index
     PaintSubtitleCue(m.subtitleCues[index])
 end sub
 
@@ -1494,7 +1496,6 @@ sub PaintSubtitleCue(cue as object)
         end if
         cueText = ""
         if cue.text <> invalid then cueText = cue.text.ToStr()
-        UpdateCaptionFontForSubtitle(cueText)
         lines = SubtitleRenderLines(cueText)
         if lines.Count() = 0
             HideCustomSubtitles()
@@ -1558,6 +1559,7 @@ sub PaintSubtitleCue(cue as object)
                 shadow.translation = [boxX + shadowOffsetX, shadowOffsetY]
                 shadow.visible = shadowsEnabled
             end if
+            print "[subdbg] paint cue="; m.activeCueIndex; " line="; i; "/" ; lineCount; " rowY="; rowY; " boxX="; boxX; " shadow=["; (boxX + shadowOffsetX); ","; shadowOffsetY; "]"
         else
             if label <> invalid
                 label.text = ""
@@ -1574,7 +1576,7 @@ sub PaintSubtitleCue(cue as object)
         m.subtitleOverlay.visible = true
         m.customCaptionActive = true
     catch e
-        ' Keep subtitle rendering alive on unexpected errors.
+        print "[subdbg] PaintSubtitleCue error"; e
     end try
     m.paintingSubtitle = false
 end sub
@@ -1863,19 +1865,6 @@ function SubtitlePickerTrackIsSelected(option as object) as boolean
     return false
 end function
 
-function SubtitleTrackVariantLabel(track as object, position as integer) as string
-    label = ""
-    name = ""
-    if track <> invalid and Type(track) = "roAssociativeArray"
-        if track.DoesExist("label") then label = SubtitleTextValue(track.label)
-        if track.DoesExist("langName") then name = SubtitleTextValue(track.langName)
-    end if
-    lowerLabel = LCase(label)
-    if label <> "" and Left(lowerLabel, 7) <> "http://" and Left(lowerLabel, 8) <> "https://" then return label
-    if name <> "" then return name
-    return Fill(Lang("player", "subtitlePickerVariant"), { number: position.ToStr() })
-end function
-
 function AudioTrackIdentifier(track as object) as string
     if track = invalid or Type(track) <> "roAssociativeArray" then return ""
     return SubtitleTextValue(track.LookupCI("Track"))
@@ -1888,20 +1877,12 @@ function CurrentAudioTrack() as string
     return track.ToStr()
 end function
 
-function AudioTrackDisplayLabel(track as object, position as integer) as string
-    if track = invalid or Type(track) <> "roAssociativeArray" then return Fill(Lang("player", "subtitlePickerAudioTrack"), { number: position.ToStr() })
+function AudioTrackDisplayLabel(track as object) as string
     language = AudioTrackLanguageCode(track)
-    name = SubtitleTextValue(track.LookupCI("Name"))
-
-    languageLabel = ""
-    if language <> ""
-        info = SubtitleLanguageInfo({ lang: language })
-        if info.key <> "unknown" then languageLabel = info.label
-    end if
-    if languageLabel <> "" and name <> "" and LCase(name) <> LCase(languageLabel) then return languageLabel + " · " + name
-    if name <> "" then return name
-    if languageLabel <> "" then return languageLabel
-    return Fill(Lang("player", "subtitlePickerAudioTrack"), { number: position.ToStr() })
+    if language = "" then return Lang("player", "subtitlePickerUnknownLanguage")
+    info = SubtitleLanguageInfo({ lang: language })
+    if info.label <> invalid and info.label <> "" then return info.label
+    return Lang("player", "subtitlePickerUnknownLanguage")
 end function
 
 function AudioTrackLanguageCode(track as object) as string
@@ -1920,10 +1901,8 @@ function BuildAudioTrackOptions() as object
         if identifier <> ""
             langCode = AudioTrackLanguageCode(track)
             langInfo = SubtitleLanguageInfo({ lang: langCode })
-            name = SubtitleTextValue(track.LookupCI("Name"))
             useArabicFont = SubtitleLanguageUsesArabicFont(langInfo.key)
-            if name <> "" and LCase(name) <> LCase(langInfo.label) then useArabicFont = false
-            options.Push({ track: identifier, label: AudioTrackDisplayLabel(track, options.Count() + 1), languageKey: langInfo.key, arabicFont: useArabicFont })
+            options.Push({ track: identifier, label: AudioTrackDisplayLabel(track), languageKey: langInfo.key, arabicFont: useArabicFont })
         end if
     end for
     return options
@@ -2048,7 +2027,7 @@ sub onSubtitlePickerPreviewTrack()
         SetCaptionMode("off")
         LoadSubtitleCues(option.trackName)
     end if
-    UpdateCaptionFontForSubtitle("")
+    UpdateCaptionFontForSubtitle()
 end sub
 
 sub onSubtitlePickerCommitTrack()
@@ -2076,7 +2055,7 @@ sub DisableSubtitlePickerSelection()
     SetCaptionMode("off")
     ClearSubtitleTrack()
     LoadSubtitleCues("")
-    UpdateCaptionFontForSubtitle("")
+    UpdateCaptionFontForSubtitle()
 end sub
 
 ' The content node currently driving the player, or invalid before StartPlayback.

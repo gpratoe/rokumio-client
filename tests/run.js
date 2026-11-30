@@ -5935,6 +5935,19 @@ function checkCustomSubtitleRendererContract() {
         !/shadow\.translation\s*=\s*\[boxX \+ shadowOffsetX, shadowOffsetY\]/.test(paintBody)) {
         err('PlayerScreen.PaintSubtitleCue does not centre the text, shadow and background on the same box');
     }
+    // Font is per-track/language, not per-cue. Switching fonts on every cue
+    // causes visible snap/flicker and can strand rendering on errors.
+    if (/UpdateCaptionFontForSubtitle\(/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue must not change caption font per cue — font selection is per track/language');
+    }
+    const updateFontBody = body('UpdateCaptionFontForSubtitle');
+    if (/sampleText/.test(updateFontBody)) {
+        err('PlayerScreen.UpdateCaptionFontForSubtitle must not do cue-text font detection — missing/unknown language falls back to system font');
+    }
+    const applyFontBody = body('ApplyCaptionFont');
+    if (!/CaptionSystemFontNodeRole\(/.test(applyFontBody) || !/\.role\s*=\s*systemRole/.test(applyFontBody)) {
+        err('PlayerScreen.ApplyCaptionFont must apply system fallback via a Font node role — uri="" role="font" handling must be explicit and compatible');
+    }
 
     const overlayStart = xml.indexOf('<Group id="subtitleOverlay"');
     let overlayEnd = -1;
@@ -6045,10 +6058,35 @@ function checkCustomSubtitleRendererContract() {
     if (/subtitlePickerHint/.test(xml) || /subtitlePickerHint/.test(player) || /subtitlePickerHint/.test(pickerXml) || /subtitlePickerHint/.test(pickerBrs)) {
         err('subtitle picker still paints the navigation hint — the lean picker has no instruction label');
     }
-    for (let i = 1; i <= 8; i++) {
-        for (const id of [`subtitleLanguageSlot${i}`, `subtitleLanguageText${i}`, `subtitleTrackSlot${i}`, `subtitleTrackBg${i}`, `subtitleTrackText${i}`, `audioTrackSlot${i}`, `audioTrackBg${i}`, `audioTrackText${i}`]) {
+    for (let i = 1; i <= 6; i++) {
+        for (const id of [`audioTrackSlot${i}`, `audioTrackBg${i}`, `audioTrackText${i}`]) {
             if (!new RegExp(`id="${id}"`).test(pickerXml)) {
                 err(`SubtitlePicker.xml has no ${id} — the picker's static row slots are incomplete`);
+            }
+        }
+    }
+    for (let i = 1; i <= 6; i++) {
+        for (const id of [`subtitleLanguageSlot${i}`, `subtitleLanguageText${i}`, `subtitleLanguageBg${i}`, `subtitleLanguageSeparator${i}`]) {
+            if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+                err(`SubtitlePicker.xml has no ${id} — padded language row slots are incomplete`);
+            }
+        }
+    }
+    const audioRows = [...pickerXml.matchAll(/<Group id="audioTrackSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
+    if (audioRows.length !== 6 || audioRows.some((y, i) => i > 0 && y - audioRows[i - 1] !== 50) ||
+        !/id="audioTrackBg1" width="660" height="48"/.test(pickerXml) ||
+        !/id="audioTrackText1" width="592" height="34" translation="\[44, 7\]" font="font:LargeSystemFont"/.test(pickerXml)) {
+        err('audio rows should share the padded, larger monochrome language-chip treatment');
+    }
+    if (!/function AudioTrackDisplayLabel\(track as object\)/.test(pickerBrs) ||
+        !/return info\.label/.test(pickerBody('AudioTrackDisplayLabel')) ||
+        /LookupCI\("Name"\)|LookupCI\("name"\)/.test(pickerBody('AudioTrackDisplayLabel'))) {
+        err('audio picker rows must display only the language label, not track metadata names');
+    }
+    for (let i = 1; i <= 5; i++) {
+        for (const id of [`subtitleTrackSlot${i}`, `subtitleTrackText${i}`]) {
+            if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+                err(`SubtitlePicker.xml has no ${id} — the five-position track carousel is incomplete`);
             }
         }
     }
@@ -6061,14 +6099,14 @@ function checkCustomSubtitleRendererContract() {
         err('language list separators/Off must be items in the unified scrollable list, not fixed-position nodes');
     }
     const panel = /<Rectangle id="subtitlePickerPanel"[^>]*\/>/.exec(pickerXml);
-    if (!panel || !/width="1520"/.test(panel[0]) || !/height="400"/.test(panel[0])) {
-        err('subtitlePickerPanel no longer matches the compact lower-player subtitle card');
+    if (!panel || !/width="1640"/.test(panel[0]) || !/height="400"/.test(panel[0])) {
+        err('subtitlePickerPanel no longer matches the wider lower-player subtitle card');
     }
     const audioPanel = /<Rectangle id="audioPickerPanel"[^>]*\/>/.exec(pickerXml);
-    if (!audioPanel || !/width="648"/.test(audioPanel[0]) || !/height="400"/.test(audioPanel[0])) {
-        err('audioPickerPanel is missing or no longer forms the adjacent audio card');
+    if (!audioPanel || !/width="780"/.test(audioPanel[0]) || !/height="400"/.test(audioPanel[0])) {
+        err('audioPickerPanel is missing or no longer forms the centered audio card');
     }
-    if (!/translation="\[200, 680\]"/.test(panel[0]) || !/translation="\[636, 680\]"/.test(audioPanel[0])) {
+    if (!/translation="\[140, 680\]"/.test(panel[0]) || !/translation="\[570, 680\]"/.test(audioPanel[0])) {
         err('subtitle/audio tray cards must sit flush against the bottom of the screen');
     }
     if (!/m\.subtitleContent\.visible\s*=\s*\(m\.mode\s*=\s*"subtitles"\)/.test(pickerBrs) ||
@@ -6078,13 +6116,46 @@ function checkCustomSubtitleRendererContract() {
     if (/subtitlePickerScrim/.test(pickerXml) || /subtitlePickerScrim/.test(pickerBrs) || /subtitlePickerScrim/.test(player)) {
         err('the tray paints an opaque scrim behind the cards instead of keeping the surrounding video transparent');
     }
-    const trackTile1 = /<Rectangle id="subtitleTrackBg1"[^>]*\/>/.exec(pickerXml);
-    if (!trackTile1 || !/width="56"/.test(trackTile1[0]) || !/height="56"/.test(trackTile1[0])) {
-        err('the subtitle variants are no longer displayed as a comfortable row of numbered squares');
+    const trackRows = [...pickerXml.matchAll(/<Group id="subtitleTrackSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
+    if (trackRows.length !== 5 || trackRows.some((y, i) => i > 0 && y - trackRows[i - 1] !== 54) ||
+        !/id="subtitleTrackFocusLineTop"/.test(pickerXml) || !/id="subtitleTrackFocusLineBottom"/.test(pickerXml) ||
+        !/id="subtitleTrackText3"[^>]*font="font:LargeBoldSystemFont"/.test(pickerXml)) {
+        err('subtitle variants must be a five-item centered wheel with a larger center number and framing rules');
+    }
+    if (!/m\.trackOffset\s*=\s*m\.trackIndex\s*-\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('EnsureTrackVisible')) ||
+        !/centerSlot\s*=\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('Render')) ||
+        !/distance\s*>\s*1/.test(pickerBody('Render')) ||
+        !/while index < 0[\s\S]*?index = index \+ trackCount/.test(pickerBody('Render')) ||
+        !/if newIndex < 0 then newIndex = count - 1/.test(pickerBody('MoveFocus')) ||
+        !/if newIndex >= count then newIndex = 0/.test(pickerBody('MoveFocus')) || /subtitleTrackBg/.test(pickerXml + pickerBrs)) {
+        err('the selected subtitle number must stay centered in a loopable wheel while adjacent numbers fade');
     }
     if (!/m\.subtitlePanel\.color = t\.playerCard/.test(pickerBrs) ||
-        !/m\.audioPanel\.color = t\.playerCard/.test(pickerBrs)) {
-        err('the minimal tray needs opaque card surfaces but no language-row outlines or plates');
+        !/m\.audioPanel\.color = t\.playerCard/.test(pickerBrs) ||
+        !/slot\.bg\.color = t\.textWhite/.test(pickerBrs) ||
+        !/slot\.bg\.color = t\.playerControlSelected/.test(pickerBrs)) {
+        err('the picker needs opaque black surfaces and clear monochrome focus/selection states');
+    }
+    if (/subtitleLanguageIndicator/.test(pickerXml + pickerBrs)) {
+        err('selected language must not use the old vertical side indicator');
+    }
+    if (/subtitleDelay|m\.column\s*=\s*3/.test(pickerXml + pickerBrs)) {
+        err('the visual-only delay pane must stay out of the picker until the feature works');
+    }
+    if (!/CreatePickerEffect\(8/.test(pickerBrs) || !/CreatePickerEffect\(4/.test(pickerBrs)) {
+        err('picker cards and chips must use the smaller Effect-node corner radii');
+    }
+    const languageRows = [...pickerXml.matchAll(/<Group id="subtitleLanguageSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
+    if (languageRows.length !== 6 || languageRows.some((y, i) => i > 0 && y - languageRows[i - 1] !== 50) ||
+        !/translation="\[180, 746\]"/.test(pickerXml) || !/subtitleLanguageSlot1" translation="\[180,/.test(pickerXml) ||
+        !/slot\.text\.translation\s*=\s*\[0, 7\]/.test(pickerBrs) || !/slot\.text\.translation\s*=\s*\[44, 7\]/.test(pickerBrs) ||
+        !/slot\.text\.font\s*=\s*"font:SmallestSystemFont"/.test(pickerBrs) ||
+        !/slot\.separator\.visible\s*=\s*true/.test(pickerBrs) || !/subtitleLanguageSeparator1/.test(pickerXml) ||
+        !/m\.languageMeasure\.boundingRect\(\)/.test(pickerBrs) || !/lineWidth\s*=\s*452\s*-\s*lineX\s*-\s*16/.test(pickerBrs) ||
+        !/font="font:LargeSystemFont"/.test(pickerXml) || !/height="48"/.test(pickerXml) ||
+        !/translation="\[44, 7\]" width="388" height="34"/.test(pickerXml) ||
+        !/PickerFontForLangKey\(item\.key, 34\)/.test(pickerBrs) || !/SUBTITLE_PICKER_LANGUAGE_SLOTS\(\) as integer[\s\S]*?return 6/.test(pickerBrs)) {
+        err('language labels need generous chip padding, larger text, and left-aligned section labels with a measured rule');
     }
     if (!/m\.video\.enableUI\s*=\s*false/.test(body('OpenSubtitlePicker')) ||
         !/m\.video\.enableUI\s*=\s*m\.subtitlePickerPreviousEnableUi/.test(body('CloseSubtitlePicker'))) {
@@ -6097,22 +6168,26 @@ function checkCustomSubtitleRendererContract() {
         const end = next === -1 ? pickerBrs.indexOf('return true', at + 200) : next;
         return pickerBrs.slice(at, end === -1 ? at + 500 : end);
     };
-    if (!/m\.column\s*=\s*3/.test(keyBranch('down')) ||
-        !/FocusListIndex\(/.test(keyBranch('up')) ||
+    if (!/MoveFocus\(-1\)/.test(keyBranch('up')) ||
+        !/MoveFocus\(1\)/.test(keyBranch('down')) ||
         !/FocusTrackOptions\(\)/.test(keyBranch('right')) ||
-        !/MoveFocus\(-1\)/.test(keyBranch('left')) ||
-        !/MoveFocus\(1\)/.test(keyBranch('right'))) {
-        err('picker directions must move between the unified language list, tracks, and delay without scrolling languages from the track panel');
+        !/FocusListIndex\(m\.languageListIndex\)/.test(keyBranch('left')) ||
+        /MoveFocus\(-1\)/.test(keyBranch('left'))) {
+        err('D-pad navigation must use Up/Down within a pane and Left/Right between language and track panes');
     }
     const pickerLook = pickerBrs;
-    if (/accent(?:Focus|Dim|Clear|Faint|Warm|Info)?|itemFace|tileFace/.test(pickerLook)) {
-        err('subtitle picker still uses the green accent palette — it must stay black and white like the Settings screen');
+    if (/t\.accent(?:Focus|Dim|Clear|Faint|Warm|Info)?/.test(pickerLook) ||
+        !/CreatePickerEffect\(8/.test(pickerLook) || !/CreatePickerEffect\(4/.test(pickerLook)) {
+        err('subtitle picker must stay monochrome with chip-like rounded card treatment');
     }
     const texts = JSON.parse(read('source/util/texts.json'));
-    for (const key of ['subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerDelay', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerVariant', 'subtitlePickerAudioTrack', 'subtitlePickerNoTracks']) {
+    for (const key of ['subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks']) {
         if (!texts.en.player[key] || !texts.es.player[key]) {
             err(`texts.json is missing player.${key} in English or Spanish — the picker would paint a blank label`);
         }
+    }
+    if (/^[A-Z\s-]+$/.test(texts.en.player.subtitlePickerEmbedded) || /^[A-Z\s-]+$/.test(texts.en.player.subtitlePickerAddons)) {
+        err('subtitle section labels should use normal case, not all caps');
     }
     if (texts.en.player.subtitlePickerHint || texts.es.player.subtitlePickerHint) {
         err('texts.json still carries subtitlePickerHint — the lean picker has no bottom hint label');

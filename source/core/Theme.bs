@@ -39,6 +39,8 @@ function Theme() as object
             playerBg: "0x000000FF"
             playerCard: "0x101010FF"
             playerControl: "0x1B1B1BFF"
+            playerControlSelected: "0x373737FF"
+            playerTextMuted: "0xA0A0A0FF"
             scrim: "0x00000099"
             progressTrack: "0x00000073"
             progressFill: "0x46E0A3FF"

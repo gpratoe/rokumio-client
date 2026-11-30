@@ -58,6 +58,27 @@ sub Test_CaptionStyle_KeepsNetflixDefault()
     Harness_Equal(defaults.maxLines, 3, "up to three caption rows are painted")
 end sub
 
+sub Test_CaptionStyle_ResolvesFontByTrackLanguage()
+    Harness_Suite("Caption font selection is per track language, not per cue")
+    defaultFont = CaptionDefaultFontUri()
+
+    Harness_Equal(ResolveCaptionFontUri("eng"), defaultFont, "English uses Liberation default")
+    Harness_Equal(ResolveCaptionFontUri("spa"), defaultFont, "Spanish uses Liberation default")
+    Harness_Equal(ResolveCaptionFontUri("ara"), "pkg:/fonts/NotoSansArabic-Bold.ttf", "Arabic uses bundled Arabic font")
+    Harness_Equal(ResolveCaptionFontUri("heb"), "pkg:/fonts/NotoSansHebrew-Bold.ttf", "Hebrew uses bundled Hebrew font")
+    Harness_Equal(ResolveCaptionFontUri("hin"), "pkg:/fonts/NotoSansDevanagari-Bold.ttf", "Hindi uses bundled Devanagari font")
+
+    ' Missing/unknown language: fall back to system font. No cue-text detection.
+    Harness_Equal(ResolveCaptionFontUri(""), "system", "missing language falls back to system")
+    Harness_Equal(ResolveCaptionFontUri("und"), "system", "und falls back to system")
+    Harness_Equal(ResolveCaptionFontUri("unknown"), "system", "unknown falls back to system")
+    Harness_Equal(ResolveCaptionFontUri("mul"), "system", "mul falls back to system")
+    Harness_Equal(ResolveCaptionFontUri("zxx"), "system", "zxx falls back to system")
+
+    ' System fallback role is validated structurally in run.js; brs runtime
+    ' coverage here focuses on the per-track language resolution contract.
+end sub
+
 sub Test_CaptionStyle_SizesOverlayGeometry()
     Harness_Suite("CaptionStyle sizes the overlay around the text")
     defaults = CaptionStyleDefaults()
