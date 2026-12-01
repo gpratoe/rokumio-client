@@ -1795,6 +1795,23 @@ sub onPlaybackControlsRequest()
                 ShowPlaybackFeedback(true)
             end if
         end if
+    else if request = "pause"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing"
+                m.video.control = "pause"
+                ShowPlaybackFeedback(false)
+            end if
+        end if
+    else if request = "commitSeekAndPause"
+        SeekVideoTo(m.playbackControls.seekRequest)
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing"
+                m.video.control = "pause"
+                ShowPlaybackFeedback(false)
+            end if
+        end if
     else if request = "resumeWithControls"
         if m.video <> invalid
             videoState = m.video.state

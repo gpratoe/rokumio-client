@@ -6147,7 +6147,7 @@ function checkCustomSubtitleRendererContract() {
         err('OK and Play/Pause must focus progress and commit a staged seek through the same return path');
     }
     if (!/resumeAutoHideSeconds:\s*2\.0/.test(controlsLayout) ||
-        !/if m\.top\.videoPlaying[\s\S]*?CommitSeekAndReturn\(\)[\s\S]*?ResumeWithControls\(\)/.test(controlsBody('OnKeyEvent')) ||
+        !/if m\.top\.videoPlaying[\s\S]*?m\.top\.request = "pause"[\s\S]*?ResumeWithControls\(\)/.test(controlsBody('OnKeyEvent')) ||
         !/request = "resumeWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
         !/request = "playWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
         !/m\.controlsFadeOut\.control\s*=\s*"start"/.test(controlsBody('onResumeAutoHideTimerFire'))) {

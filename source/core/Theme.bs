@@ -42,7 +42,7 @@ function Theme() as object
             playerControlSelected: "0x373737FF"
             playerTextMuted: "0xA0A0A0FF"
             scrim: "0x00000099"
-            progressTrack: "0x00000073"
+            progressTrack: "0xFFFFFF66"
             progressFill: "0x46E0A3FF"
             glyphPlate: "0x000000A6"
             borderSoft: "0xFFFFFF26"

@@ -451,7 +451,13 @@ function OnKeyEvent(key as string, press as boolean) as boolean
             return true
         else if key = "OK"
             if m.top.videoPlaying
-                CommitSeekAndReturn()
+                if m.seekPending
+                    m.top.seekRequest = m.displayPosition
+                    m.seekPending = false
+                    m.top.request = "commitSeekAndPause"
+                else
+                    m.top.request = "pause"
+                end if
             else
                 ResumeWithControls()
             end if
