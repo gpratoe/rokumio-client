@@ -2,14 +2,16 @@
 ' to tune the tray; ApplyPickerLayout and the row/section renderers consume them.
 function SubtitlePickerLayout() as object
     return {
-        panel: { x: 140, y: 680, width: 1640, height: 400 }
-        audioPanel: { x: 570, y: 680, width: 780, height: 400 }
+        panel: { x: 140, y: 660, width: 1640, height: 420 }
+        audioPanel: { x: 687, y: 660, width: 546, height: 420 }
         title: { x: 180, y: 686, width: 1560, height: 34 }
-        languageHeader: { x: 180, y: 726, width: 470, height: 26 }
-        trackHeader: { x: 720, y: 726, width: 360, height: 26 }
-        syncHeader: { x: 1200, y: 726, width: 540, height: 26 }
-        divider: { x: 690, y: 686, width: 2, height: 380 }
-        syncDivider: { x: 1160, y: 686, width: 2, height: 380 }
+        languageHeader: { x: 180, y: 690, width: 466, height: 26 }
+        trackHeader: { x: 726, y: 690, width: 466, height: 26 }
+        syncHeader: { x: 1272, y: 690, width: 466, height: 26 }
+        leftDivider: { x: 140, y: 686, width: 2, height: 380 }
+        divider: { x: 686, y: 686, width: 2, height: 380 }
+        syncDivider: { x: 1232, y: 686, width: 2, height: 380 }
+        rightDivider: { x: 1778, y: 686, width: 2, height: 380 }
         empty: { x: 180, y: 810, width: 452, height: 48 }
         language: {
             slots: 5
@@ -38,21 +40,21 @@ function SubtitlePickerLayout() as object
         }
         tracks: {
             slots: 5
-            x: 830
+            x: 859
             y: 790
             pitch: 54
             width: 200
             height: 48
-            focusLineX: 800
+            focusLineX: 829
             focusLineWidth: 260
             focusLineHeight: 2
             focusLineTopY: 892
             focusLineBottomY: 949
         }
         sync: {
-            x: 1200
+            x: 1232
             y: 790
-            width: 540
+            width: 546
             height: 260
             buttonSize: 56
             buttonIconSize: 34
@@ -67,13 +69,13 @@ function SubtitlePickerLayout() as object
         audio: {
             slots: 5
             focusSlot: 2
-            header: { x: 630, y: 702, width: 660, height: 42 }
-            empty: { x: 674, y: 893, width: 592, height: 34 }
+            header: { x: 727, y: 690, width: 466, height: 26 }
+            empty: { x: 727, y: 893, width: 466, height: 34 }
             rows: {
-                x: 630
+                x: 727
                 y: 762
                 pitch: 62
-                width: 660
+                width: 466
                 height: 58
                 checkWidth: 34
                 checkHeight: 34
@@ -88,7 +90,7 @@ function SubtitlePickerLayout() as object
             edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
             loopSeparator: { height: 2, opacity: 0.55 }
         }
-        effects: { panelRadius: 4, panelBorderWidth: 2, controlRadius: 4 }
+        effects: { controlRadius: 4 }
     }
 end function
 

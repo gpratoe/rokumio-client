@@ -52,8 +52,13 @@
                     id="subtitleSyncHeader"
                     font="font:SmallBoldSystemFont"
                     vertAlign="center" />
+                <Rectangle id="subtitleLanguageHeaderUnderline" visible="false" />
+                <Rectangle id="subtitleTrackHeaderUnderline" visible="false" />
+                <Rectangle id="subtitleSyncHeaderUnderline" visible="false" />
+                <Rectangle id="subtitlePickerLeftDivider" />
                 <Rectangle id="subtitlePickerDivider" />
                 <Rectangle id="subtitleSyncDivider" />
+                <Rectangle id="subtitlePickerRightDivider" />
                 <Label id="subtitlePickerEmpty" font="font:MediumSystemFont" vertAlign="center" visible="false" />
 
                 <Group id="subtitleLanguageSlot1" visible="false"><Rectangle id="subtitleLanguageBg1" /><Poster id="subtitleLanguageCheck1" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText1" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
@@ -78,11 +83,9 @@
                 <Group id="subtitleTrackSlot5" visible="false"><Label id="subtitleTrackText5" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
 
                 <Group id="subtitleSyncGroup">
-                    <Rectangle id="subtitleSyncPlusBg" visible="false" />
                     <Rectangle id="subtitleSyncPlusHighlight" visible="false" />
                     <Label id="subtitleSyncPlus" text="+" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
                     <Label id="subtitleSyncValue" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
-                    <Rectangle id="subtitleSyncMinusBg" visible="false" />
                     <Rectangle id="subtitleSyncMinusHighlight" visible="false" />
                     <Label id="subtitleSyncMinus" text="-" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
                     <Label id="subtitleSyncHint" font="font:SmallestSystemFont" horizAlign="center" vertAlign="center" wrap="true" />
@@ -91,7 +94,10 @@
 
             <Group id="audioPickerContent" visible="false">
                 <Rectangle id="audioPickerPanel" />
-                <Label id="audioPickerHeader" font="font:MediumBoldSystemFont" vertAlign="center" />
+                <Label id="audioPickerHeader" font="font:SmallBoldSystemFont" vertAlign="center" />
+                <Rectangle id="audioHeaderUnderline" visible="false" />
+                <Rectangle id="audioLeftDivider" />
+                <Rectangle id="audioRightDivider" />
                 <Label id="audioPickerEmpty" font="font:LargeSystemFont" vertAlign="center" visible="false" />
 
                 <Group id="audioTrackSlot1" visible="false"><Rectangle id="audioTrackBg1" /><Poster id="audioTrackCheck1" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText1" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>

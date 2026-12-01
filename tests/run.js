@@ -6234,8 +6234,8 @@ function checkCustomSubtitleRendererContract() {
     if (/id="subtitleEmbeddedHeader"|id="subtitleAddonHeader"|id="subtitleOffOption"/.test(pickerXml)) {
         err('language list separators/Off must be items in the unified scrollable list, not fixed-position nodes');
     }
-    if (!/panel:\s*\{\s*x:\s*140,\s*y:\s*680,\s*width:\s*1640,\s*height:\s*400\s*\}/.test(pickerLayout) ||
-        !/audioPanel:\s*\{\s*x:\s*570,\s*y:\s*680,\s*width:\s*780,\s*height:\s*400\s*\}/.test(pickerLayout) ||
+    if (!/panel:\s*\{\s*x:\s*140,\s*y:\s*660,\s*width:\s*1640,\s*height:\s*420\s*\}/.test(pickerLayout) ||
+        !/audioPanel:\s*\{\s*x:\s*687,\s*y:\s*660,\s*width:\s*546,\s*height:\s*420\s*\}/.test(pickerLayout) ||
         !/language:\s*\{[\s\S]*?slots:\s*5/.test(pickerLayout) ||
         !/rowHeight:\s*58/.test(pickerLayout) || !/pitch:\s*62/.test(pickerLayout)) {
         err('SubtitlePickerLayout must own the card geometry and preserve five visible language rows');
@@ -6294,7 +6294,7 @@ function checkCustomSubtitleRendererContract() {
         err('subtitle variants must be a five-item centered wheel with a larger center number and framing rules');
     }
     if (!/tracks:\s*\{[\s\S]*?slots:\s*5[\s\S]*?pitch:\s*54/.test(pickerLayout) ||
-        !/effects:\s*\{\s*panelRadius:\s*4,\s*panelBorderWidth:\s*2,\s*controlRadius:\s*4\s*\}/.test(pickerLayout)) {
+        !/effects:\s*\{\s*controlRadius:\s*4\s*\}/.test(pickerLayout)) {
         err('track carousel and corner radii must be tuned through SubtitlePickerLayout');
     }
     if (!/m\.trackOffset\s*=\s*m\.trackIndex\s*-\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('EnsureTrackVisible')) ||
@@ -6340,7 +6340,7 @@ function checkCustomSubtitleRendererContract() {
     }
     const pickerLook = pickerBrs;
     if (/t\.accent(?:Focus|Dim|Clear|Faint|Warm|Info)?/.test(pickerLook) ||
-        !/m\.layout\.effects\.panelRadius/.test(pickerLook) || !/m\.layout\.effects\.controlRadius/.test(pickerLook)) {
+        !/m\.layout\.effects\.controlRadius/.test(pickerLook)) {
         err('subtitle picker must stay monochrome with chip-like rounded card treatment');
     }
     const texts = JSON.parse(read('source/util/texts.json'));

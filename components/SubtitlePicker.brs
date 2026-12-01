@@ -5,16 +5,19 @@ sub init()
     m.audioContent = m.top.FindNode("audioPickerContent")
     m.subtitlePanel = m.top.FindNode("subtitlePickerPanel")
     m.audioPanel = m.top.FindNode("audioPickerPanel")
+    m.subtitleLeftDivider = m.top.FindNode("subtitlePickerLeftDivider")
     m.subtitleDivider = m.top.FindNode("subtitlePickerDivider")
     m.syncDivider = m.top.FindNode("subtitleSyncDivider")
+    m.subtitleRightDivider = m.top.FindNode("subtitlePickerRightDivider")
     m.syncHeader = m.top.FindNode("subtitleSyncHeader")
+    m.languageHeaderUnderline = m.top.FindNode("subtitleLanguageHeaderUnderline")
+    m.trackHeaderUnderline = m.top.FindNode("subtitleTrackHeaderUnderline")
+    m.syncHeaderUnderline = m.top.FindNode("subtitleSyncHeaderUnderline")
     m.syncGroup = m.top.FindNode("subtitleSyncGroup")
-    m.syncPlusBg = m.top.FindNode("subtitleSyncPlusBg")
     m.syncPlusHighlight = m.top.FindNode("subtitleSyncPlusHighlight")
     m.syncPlusPulse = m.top.FindNode("subtitleSyncPlusPulse")
     m.syncPlus = m.top.FindNode("subtitleSyncPlus")
     m.syncValue = m.top.FindNode("subtitleSyncValue")
-    m.syncMinusBg = m.top.FindNode("subtitleSyncMinusBg")
     m.syncMinusHighlight = m.top.FindNode("subtitleSyncMinusHighlight")
     m.syncMinusPulse = m.top.FindNode("subtitleSyncMinusPulse")
     m.syncMinus = m.top.FindNode("subtitleSyncMinus")
@@ -35,6 +38,9 @@ sub init()
     m.languageHeader = m.top.FindNode("subtitlePickerLanguageHeader")
     m.trackHeader = m.top.FindNode("subtitlePickerTrackHeader")
     m.audioHeader = m.top.FindNode("audioPickerHeader")
+    m.audioHeaderUnderline = m.top.FindNode("audioHeaderUnderline")
+    m.audioLeftDivider = m.top.FindNode("audioLeftDivider")
+    m.audioRightDivider = m.top.FindNode("audioRightDivider")
     m.audioEmpty = m.top.FindNode("audioPickerEmpty")
     m.empty = m.top.FindNode("subtitlePickerEmpty")
     m.arabicFont = m.top.FindNode("subtitleArabicFont")
@@ -48,22 +54,18 @@ sub init()
     if m.languageHeader <> invalid then m.languageHeader.color = t.playerTextMuted
     if m.trackHeader <> invalid then m.trackHeader.color = t.playerTextMuted
     if m.syncHeader <> invalid then m.syncHeader.color = t.playerTextMuted
+    if m.languageHeaderUnderline <> invalid then m.languageHeaderUnderline.color = t.textWhite
+    if m.trackHeaderUnderline <> invalid then m.trackHeaderUnderline.color = t.textWhite
+    if m.syncHeaderUnderline <> invalid then m.syncHeaderUnderline.color = t.textWhite
+    if m.subtitleLeftDivider <> invalid then m.subtitleLeftDivider.color = t.borderSoft
     if m.subtitleDivider <> invalid then m.subtitleDivider.color = t.borderSoft
     if m.syncDivider <> invalid then m.syncDivider.color = t.borderSoft
+    if m.subtitleRightDivider <> invalid then m.subtitleRightDivider.color = t.borderSoft
     if m.syncValue <> invalid then m.syncValue.color = t.textWhite
     if m.syncHint <> invalid then m.syncHint.color = t.playerTextMuted
     if m.syncPlus <> invalid then m.syncPlus.color = t.textWhite
     if m.syncMinus <> invalid then m.syncMinus.color = t.textWhite
-    if m.syncPlusBg <> invalid
-        m.syncPlusBg.color = t.textWhite
-        m.syncPlusBg.opacity = 0.0
-        m.syncPlusBg.visible = false
-    end if
-    if m.syncMinusBg <> invalid
-        m.syncMinusBg.color = t.textWhite
-        m.syncMinusBg.opacity = 0.0
-        m.syncMinusBg.visible = false
-    end if
+
     if m.syncPlusHighlight <> invalid
         m.syncPlusHighlight.color = t.textWhite
         m.syncPlusHighlight.opacity = 0.0
@@ -85,16 +87,14 @@ sub init()
 
     ' Roku OS 16+ can shader-round rectangles. Keep only a slight softening on
     ' corners; older devices simply retain the square-corner fallback.
-    m.panelEffect = CreatePickerEffect(m.layout.effects.panelRadius, t.borderSoft, m.layout.effects.panelBorderWidth)
     m.controlEffect = CreatePickerEffect(m.layout.effects.controlRadius, t.borderSoft, 0)
-    ApplyPickerEffect(m.subtitlePanel, m.panelEffect)
-    ApplyPickerEffect(m.audioPanel, m.panelEffect)
     syncCircleRadius = Int(m.layout.sync.buttonSize / 2)
-    ApplyPickerEffect(m.syncPlusBg, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
     ApplyPickerEffect(m.syncPlusHighlight, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
-    ApplyPickerEffect(m.syncMinusBg, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
     ApplyPickerEffect(m.syncMinusHighlight, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
     if m.audioHeader <> invalid then m.audioHeader.color = t.textWhite
+    if m.audioHeaderUnderline <> invalid then m.audioHeaderUnderline.color = t.textWhite
+    if m.audioLeftDivider <> invalid then m.audioLeftDivider.color = t.textWhite
+    if m.audioRightDivider <> invalid then m.audioRightDivider.color = t.textWhite
     if m.audioEmpty <> invalid then m.audioEmpty.color = t.playerTextMuted
     if m.empty <> invalid then m.empty.color = t.playerTextMuted
 
@@ -209,7 +209,22 @@ sub ApplyPickerLayout()
     ApplyPickerNodeLayout(m.title, layout.title)
     ApplyPickerNodeLayout(m.languageHeader, layout.languageHeader)
     ApplyPickerNodeLayout(m.trackHeader, layout.trackHeader)
-    ApplyPickerNodeLayout(m.subtitleDivider, layout.divider)
+    languageSectionX = layout.leftDivider.x
+    languageSectionW = layout.divider.x - layout.leftDivider.x
+    trackSectionX = layout.divider.x
+    trackSectionW = layout.syncDivider.x - layout.divider.x
+    syncSectionX = layout.syncDivider.x
+    syncSectionW = layout.rightDivider.x - layout.syncDivider.x
+    underlineY = layout.languageHeader.y + layout.languageHeader.height + 10
+    panelTop = layout.panel.y
+    panelH = layout.panel.height
+    ApplyPickerNodeLayout(m.languageHeaderUnderline, { x: languageSectionX, y: underlineY, width: languageSectionW, height: 2 })
+    ApplyPickerNodeLayout(m.trackHeaderUnderline, { x: trackSectionX, y: underlineY, width: trackSectionW, height: 2 })
+    if layout.syncHeader <> invalid then ApplyPickerNodeLayout(m.syncHeaderUnderline, { x: syncSectionX, y: underlineY, width: syncSectionW, height: 2 })
+    if layout.leftDivider <> invalid then ApplyPickerNodeLayout(m.subtitleLeftDivider, { x: layout.leftDivider.x, y: panelTop, width: layout.leftDivider.width, height: panelH })
+    ApplyPickerNodeLayout(m.subtitleDivider, { x: layout.divider.x, y: panelTop, width: layout.divider.width, height: panelH })
+    ApplyPickerNodeLayout(m.syncDivider, { x: layout.syncDivider.x, y: panelTop, width: layout.syncDivider.width, height: panelH })
+    if layout.rightDivider <> invalid then ApplyPickerNodeLayout(m.subtitleRightDivider, { x: layout.rightDivider.x, y: panelTop, width: layout.rightDivider.width, height: panelH })
     ApplyPickerNodeLayout(m.empty, layout.empty)
     loopLayout = layout.language.loopSeparator
     loopY = Int((layout.language.rowHeight - loopLayout.height) / 2)
@@ -281,6 +296,10 @@ sub ApplyPickerLayout()
     end for
 
     ApplyPickerNodeLayout(m.audioHeader, layout.audio.header)
+    audioUnderlineY = layout.audio.header.y + layout.audio.header.height + 10
+    ApplyPickerNodeLayout(m.audioHeaderUnderline, { x: layout.audioPanel.x, y: audioUnderlineY, width: layout.audioPanel.width, height: 2 })
+    ApplyPickerNodeLayout(m.audioLeftDivider, { x: layout.audioPanel.x, y: layout.audioPanel.y, width: 2, height: layout.audioPanel.height })
+    ApplyPickerNodeLayout(m.audioRightDivider, { x: layout.audioPanel.x + layout.audioPanel.width - 2, y: layout.audioPanel.y, width: 2, height: layout.audioPanel.height })
     ApplyPickerNodeLayout(m.audioEmpty, layout.audio.empty)
     audioLayout = layout.audio.rows
     for i = 0 to m.audioSlots.Count() - 1
@@ -328,7 +347,6 @@ sub ApplyPickerLayout()
         m.audioLoopRule.opacity = audioLoop.opacity
     end if
 
-    if layout.syncDivider <> invalid then ApplyPickerNodeLayout(m.syncDivider, layout.syncDivider)
     if layout.syncHeader <> invalid then ApplyPickerNodeLayout(m.syncHeader, layout.syncHeader)
     syncLayout = layout.sync
     if syncLayout <> invalid
@@ -336,18 +354,14 @@ sub ApplyPickerLayout()
         centerX = Int((syncLayout.width - syncLayout.buttonSize) / 2)
         plusY = syncLayout.plusY - syncLayout.y
         minusY = syncLayout.minusY - syncLayout.y
-        if m.syncPlusBg <> invalid
-            m.syncPlusBg.translation = [centerX, plusY]
-            m.syncPlusBg.width = syncLayout.buttonSize
-            m.syncPlusBg.height = syncLayout.buttonSize
-        end if
+
         if m.syncPlusHighlight <> invalid
-            m.syncPlusHighlight.translation = [centerX, plusY]
+            m.syncPlusHighlight.translation = [centerX - 1, plusY]
             m.syncPlusHighlight.width = syncLayout.buttonSize
             m.syncPlusHighlight.height = syncLayout.buttonSize
         end if
         if m.syncPlus <> invalid
-            m.syncPlus.translation = [centerX, plusY - 3]
+            m.syncPlus.translation = [centerX, plusY + 2]
             m.syncPlus.width = syncLayout.buttonSize
             m.syncPlus.height = syncLayout.buttonSize
         end if
@@ -356,18 +370,14 @@ sub ApplyPickerLayout()
             m.syncValue.width = syncLayout.width
             m.syncValue.height = syncLayout.valueHeight
         end if
-        if m.syncMinusBg <> invalid
-            m.syncMinusBg.translation = [centerX, minusY]
-            m.syncMinusBg.width = syncLayout.buttonSize
-            m.syncMinusBg.height = syncLayout.buttonSize
-        end if
+
         if m.syncMinusHighlight <> invalid
-            m.syncMinusHighlight.translation = [centerX, minusY]
+            m.syncMinusHighlight.translation = [centerX - 1, minusY]
             m.syncMinusHighlight.width = syncLayout.buttonSize
             m.syncMinusHighlight.height = syncLayout.buttonSize
         end if
         if m.syncMinus <> invalid
-            m.syncMinus.translation = [centerX, minusY - 3]
+            m.syncMinus.translation = [centerX, minusY + 2]
             m.syncMinus.width = syncLayout.buttonSize
             m.syncMinus.height = syncLayout.buttonSize
         end if
@@ -855,19 +865,96 @@ sub Render()
     m.audioContent.visible = (m.mode = "audio")
 
     if m.title <> invalid then m.title.text = Lang("player", "subtitlePickerTitle")
+    langActive = (m.column = 0)
+    trackActive = (m.column = 2)
+    syncActive = (m.column = 3)
+    inactiveOpacity = 0.25
+    langSectionOpacity = inactiveOpacity
+    trackSectionOpacity = inactiveOpacity
+    syncSectionOpacity = inactiveOpacity
+    if langActive then langSectionOpacity = 1.0
+    if trackActive then trackSectionOpacity = 1.0
+    if syncActive then syncSectionOpacity = 1.0
+
     if m.languageHeader <> invalid
         m.languageHeader.text = Lang("player", "subtitlePickerLanguages")
-        if m.column = 0 then m.languageHeader.color = t.textWhite else m.languageHeader.color = t.playerTextMuted
+        m.languageHeader.color = t.textWhite
+        m.languageHeader.opacity = langSectionOpacity
+    end if
+    if m.languageHeaderUnderline <> invalid
+        m.languageHeaderUnderline.visible = (m.mode = "subtitles" and langActive)
     end if
     if m.trackHeader <> invalid
         m.trackHeader.text = Lang("player", "subtitlePickerTracks")
-        if m.column = 2 then m.trackHeader.color = t.textWhite else m.trackHeader.color = t.playerTextMuted
+        m.trackHeader.color = t.textWhite
+        m.trackHeader.opacity = trackSectionOpacity
+    end if
+    if m.trackHeaderUnderline <> invalid
+        m.trackHeaderUnderline.visible = (m.mode = "subtitles" and trackActive)
     end if
     if m.syncHeader <> invalid
         m.syncHeader.text = Lang("player", "subtitlePickerSync")
-        if m.column = 3 then m.syncHeader.color = t.textWhite else m.syncHeader.color = t.playerTextMuted
+        m.syncHeader.color = t.textWhite
+        m.syncHeader.opacity = syncSectionOpacity
     end if
-    if m.audioHeader <> invalid then m.audioHeader.text = Lang("player", "subtitlePickerAudio")
+    if m.syncHeaderUnderline <> invalid
+        m.syncHeaderUnderline.visible = (m.mode = "subtitles" and syncActive)
+    end if
+    leftDividerActive = langActive
+    inner1Active = (langActive or trackActive)
+    inner2Active = (trackActive or syncActive)
+    rightDividerActive = syncActive
+    if m.subtitleLeftDivider <> invalid
+        m.subtitleLeftDivider.visible = (m.mode = "subtitles")
+        m.subtitleLeftDivider.opacity = inactiveOpacity
+        m.subtitleLeftDivider.color = t.borderSoft
+        if leftDividerActive
+            m.subtitleLeftDivider.opacity = 1.0
+            m.subtitleLeftDivider.color = t.textWhite
+        end if
+    end if
+    if m.subtitleDivider <> invalid
+        m.subtitleDivider.opacity = inactiveOpacity
+        m.subtitleDivider.color = t.borderSoft
+        if inner1Active
+            m.subtitleDivider.opacity = 1.0
+            m.subtitleDivider.color = t.textWhite
+        end if
+    end if
+    if m.syncDivider <> invalid
+        m.syncDivider.opacity = inactiveOpacity
+        m.syncDivider.color = t.borderSoft
+        if inner2Active
+            m.syncDivider.opacity = 1.0
+            m.syncDivider.color = t.textWhite
+        end if
+    end if
+    if m.subtitleRightDivider <> invalid
+        m.subtitleRightDivider.visible = (m.mode = "subtitles")
+        m.subtitleRightDivider.opacity = inactiveOpacity
+        m.subtitleRightDivider.color = t.borderSoft
+        if rightDividerActive
+            m.subtitleRightDivider.opacity = 1.0
+            m.subtitleRightDivider.color = t.textWhite
+        end if
+    end if
+    if m.audioHeader <> invalid
+        m.audioHeader.text = Lang("player", "subtitlePickerAudio")
+        m.audioHeader.color = t.textWhite
+        m.audioHeader.opacity = 1.0
+    end if
+    audioMode = (m.mode = "audio")
+    if m.audioHeaderUnderline <> invalid then m.audioHeaderUnderline.visible = audioMode
+    if m.audioLeftDivider <> invalid
+        m.audioLeftDivider.visible = audioMode
+        m.audioLeftDivider.color = t.textWhite
+        m.audioLeftDivider.opacity = 1.0
+    end if
+    if m.audioRightDivider <> invalid
+        m.audioRightDivider.visible = audioMode
+        m.audioRightDivider.color = t.textWhite
+        m.audioRightDivider.opacity = 1.0
+    end if
     if m.empty <> invalid then m.empty.visible = false
     if m.embeddedSection <> invalid
         sectionLabel = Lang("player", "subtitlePickerEmbedded")
@@ -884,8 +971,14 @@ sub Render()
     selectedListIndex = SubtitleLanguageListIndexForSelection(m.languageItems, m.selectedSource, m.selectedTrackName, m.selectedSubtitleIndex, m.embeddedLanguages, m.addonLanguages, m.subtitleTracks)
     itemCount = m.languageItems.Count()
     hasLanguageOverflow = (itemCount > SUBTITLE_PICKER_LANGUAGE_SLOTS())
-    if m.languageFadeTop <> invalid then m.languageFadeTop.visible = (m.mode = "subtitles" and hasLanguageOverflow)
-    if m.languageFadeBottom <> invalid then m.languageFadeBottom.visible = (m.mode = "subtitles" and hasLanguageOverflow)
+    if m.languageFadeTop <> invalid
+        m.languageFadeTop.visible = (m.mode = "subtitles" and hasLanguageOverflow)
+        m.languageFadeTop.opacity = langSectionOpacity
+    end if
+    if m.languageFadeBottom <> invalid
+        m.languageFadeBottom.visible = (m.mode = "subtitles" and hasLanguageOverflow)
+        m.languageFadeBottom.opacity = langSectionOpacity
+    end if
     loopSeparatorShown = false
     embeddedSectionShown = false
     addonsSectionShown = false
@@ -920,7 +1013,7 @@ sub Render()
                     if section <> invalid
                         if not sectionShown
                             section.translation = [m.layout.language.x, SubtitlePickerLanguageRowY(i)]
-                            section.opacity = 1.0
+                            section.opacity = langSectionOpacity
                             section.visible = true
                             if item.source = "addon"
                                 addonsSectionShown = true
@@ -933,12 +1026,13 @@ sub Render()
                     slot.group.visible = false
                     if not loopSeparatorShown and m.languageLoopSeparator <> invalid
                         m.languageLoopSeparator.translation = [m.layout.language.x, SubtitlePickerLanguageRowY(i)]
+                        m.languageLoopSeparator.opacity = langSectionOpacity
                         m.languageLoopSeparator.visible = true
                         loopSeparatorShown = true
                     end if
                 else
                     slot.group.visible = true
-                    slot.group.opacity = 1.0
+                    slot.group.opacity = langSectionOpacity
                     slot.text.opacity = 1.0
                     if slot.bg <> invalid
                         slot.bg.visible = focused
@@ -982,10 +1076,10 @@ sub Render()
     if m.trackFocusLineTop <> invalid then m.trackFocusLineTop.visible = (m.mode = "subtitles" and trackCount > 0)
     if m.trackFocusLineBottom <> invalid then m.trackFocusLineBottom.visible = (m.mode = "subtitles" and trackCount > 0)
     if m.trackFocusLineTop <> invalid
-        if m.column = 2 then m.trackFocusLineTop.opacity = 0.9 else m.trackFocusLineTop.opacity = 0.55
+        if trackActive then m.trackFocusLineTop.opacity = 0.9 else m.trackFocusLineTop.opacity = 0.2
     end if
     if m.trackFocusLineBottom <> invalid
-        if m.column = 2 then m.trackFocusLineBottom.opacity = 0.9 else m.trackFocusLineBottom.opacity = 0.55
+        if trackActive then m.trackFocusLineBottom.opacity = 0.9 else m.trackFocusLineBottom.opacity = 0.2
     end if
     for i = 0 to SUBTITLE_PICKER_TRACK_SLOTS() - 1
         slot = m.trackSlots[i]
@@ -1000,6 +1094,7 @@ sub Render()
             end while
             option = m.trackOptions[index]
             slot.group.visible = true
+            slot.group.opacity = trackSectionOpacity
             slot.text.text = option.label
             if i = centerSlot
                 slot.text.font = "font:LargeBoldSystemFont"
@@ -1113,8 +1208,11 @@ sub RenderSyncControls()
     enabled = (m.subtitleDelayEnabled = true)
     opacity = 1.0
     if not enabled then opacity = m.layout.sync.disabledOpacity
+    syncSectionOpacity = 1.0
+    if m.column <> 3 then syncSectionOpacity = 0.25
+    if m.syncGroup <> invalid then m.syncGroup.opacity = syncSectionOpacity
 
-    if m.syncPlusBg <> invalid then m.syncPlusBg.visible = false
+
     if m.syncPlusHighlight <> invalid
         m.syncPlusHighlight.visible = enabled
         m.syncPlusHighlight.color = t.textWhite
@@ -1135,7 +1233,7 @@ sub RenderSyncControls()
         end if
     end if
 
-    if m.syncMinusBg <> invalid then m.syncMinusBg.visible = false
+
     if m.syncMinusHighlight <> invalid
         m.syncMinusHighlight.visible = enabled
         m.syncMinusHighlight.color = t.textWhite
