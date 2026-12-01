@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="SubtitlePickerSection" extends="Group">
+    <interface>
+        <field id="label" type="string" value="" alwaysNotify="true" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitlePickerLayout.bs" />
+    <script type="text/brightscript" uri="pkg:/components/SubtitlePickerSection.brs" />
+
+    <children>
+        <Label id="sectionLabel" font="font:SmallestSystemFont" vertAlign="center" wrap="false" />
+        <Label id="sectionMeasure" width="0" height="32" font="font:SmallestSystemFont" opacity="0" />
+        <Rectangle id="sectionRule" />
+    </children>
+</component>

@@ -8,15 +8,25 @@ sub init()
     m.subtitleDivider = m.top.FindNode("subtitlePickerDivider")
     m.trackFocusLineTop = m.top.FindNode("subtitleTrackFocusLineTop")
     m.trackFocusLineBottom = m.top.FindNode("subtitleTrackFocusLineBottom")
+    m.languageLoopSeparator = m.top.FindNode("subtitleLanguageLoopSeparator")
+    m.languageLoopRule = m.top.FindNode("subtitleLanguageLoopRule")
+    m.languageFadeTop = m.top.FindNode("subtitleLanguageFadeTop")
+    m.languageFadeBottom = m.top.FindNode("subtitleLanguageFadeBottom")
+    m.audioFadeTop = m.top.FindNode("audioFadeTop")
+    m.audioFadeBottom = m.top.FindNode("audioFadeBottom")
+    m.audioLoopSeparator = m.top.FindNode("audioLoopSeparator")
+    m.audioLoopRule = m.top.FindNode("audioLoopRule")
+    m.embeddedSection = m.top.FindNode("subtitleEmbeddedSection")
+    m.addonsSection = m.top.FindNode("subtitleAddonsSection")
     m.title = m.top.FindNode("subtitlePickerTitle")
     m.languageHeader = m.top.FindNode("subtitlePickerLanguageHeader")
     m.trackHeader = m.top.FindNode("subtitlePickerTrackHeader")
     m.audioHeader = m.top.FindNode("audioPickerHeader")
     m.audioEmpty = m.top.FindNode("audioPickerEmpty")
     m.empty = m.top.FindNode("subtitlePickerEmpty")
-    m.languageMeasure = m.top.FindNode("subtitleLanguageMeasure")
     m.arabicFont = m.top.FindNode("subtitleArabicFont")
     m.pickerFontCache = {}
+    m.layout = SubtitlePickerLayout()
 
     t = Theme()
     if m.subtitlePanel <> invalid then m.subtitlePanel.color = t.playerCard
@@ -27,11 +37,17 @@ sub init()
     if m.subtitleDivider <> invalid then m.subtitleDivider.color = t.borderSoft
     if m.trackFocusLineTop <> invalid then m.trackFocusLineTop.color = t.textWhite
     if m.trackFocusLineBottom <> invalid then m.trackFocusLineBottom.color = t.textWhite
+    if m.languageLoopRule <> invalid then m.languageLoopRule.color = t.playerTextMuted
+    if m.languageFadeTop <> invalid then m.languageFadeTop.blendColor = t.playerCard
+    if m.languageFadeBottom <> invalid then m.languageFadeBottom.blendColor = t.playerCard
+    if m.audioFadeTop <> invalid then m.audioFadeTop.blendColor = t.playerCard
+    if m.audioFadeBottom <> invalid then m.audioFadeBottom.blendColor = t.playerCard
+    if m.audioLoopRule <> invalid then m.audioLoopRule.color = t.playerTextMuted
 
     ' Roku OS 16+ can shader-round rectangles. Keep only a slight softening on
     ' corners; older devices simply retain the square-corner fallback.
-    m.panelEffect = CreatePickerEffect(8, t.borderSoft, 1)
-    m.controlEffect = CreatePickerEffect(4, t.borderSoft, 0)
+    m.panelEffect = CreatePickerEffect(m.layout.effects.panelRadius, t.borderSoft, m.layout.effects.panelBorderWidth)
+    m.controlEffect = CreatePickerEffect(m.layout.effects.controlRadius, t.borderSoft, 0)
     ApplyPickerEffect(m.subtitlePanel, m.panelEffect)
     ApplyPickerEffect(m.audioPanel, m.panelEffect)
     if m.audioHeader <> invalid then m.audioHeader.color = t.textWhite
@@ -45,34 +61,33 @@ sub init()
         suffix = i.ToStr()
         langText = m.top.FindNode("subtitleLanguageText" + suffix)
         langBg = m.top.FindNode("subtitleLanguageBg" + suffix)
-        langSeparator = m.top.FindNode("subtitleLanguageSeparator" + suffix)
+        langCheck = m.top.FindNode("subtitleLanguageCheck" + suffix)
         langFont = invalid
         if langText <> invalid then langFont = langText.font
         m.languageSlots.Push({
             group: m.top.FindNode("subtitleLanguageSlot" + suffix)
             text: langText
             bg: langBg
-            separator: langSeparator
+            check: langCheck
             defaultFont: langFont
         })
         ApplyPickerEffect(langBg, m.controlEffect)
-        if langSeparator <> invalid
-            langSeparator.color = t.playerTextMuted
-            langSeparator.opacity = 0.55
-        end if
     end for
     for i = 1 to SUBTITLE_PICKER_AUDIO_SLOTS()
         suffix = i.ToStr()
         audioText = m.top.FindNode("audioTrackText" + suffix)
+        audioBg = m.top.FindNode("audioTrackBg" + suffix)
+        audioCheck = m.top.FindNode("audioTrackCheck" + suffix)
         audioFont = invalid
         if audioText <> invalid then audioFont = audioText.font
         m.audioSlots.Push({
             group: m.top.FindNode("audioTrackSlot" + suffix)
-            bg: m.top.FindNode("audioTrackBg" + suffix)
+            bg: audioBg
+            check: audioCheck
             text: audioText
             defaultFont: audioFont
         })
-        ApplyPickerEffect(m.top.FindNode("audioTrackBg" + suffix), m.controlEffect)
+        ApplyPickerEffect(audioBg, m.controlEffect)
     end for
     for i = 1 to SUBTITLE_PICKER_TRACK_SLOTS()
         suffix = i.ToStr()
@@ -85,6 +100,8 @@ sub init()
             defaultFont: trackFont
         })
     end for
+
+    ApplyPickerLayout()
 
     m.isOpen = false
     m.mode = "subtitles"
@@ -135,6 +152,148 @@ sub ApplyPickerEffect(node as dynamic, effect as dynamic)
     if node.HasField("effect") then node.effect = effect
 end sub
 
+sub ApplyPickerLayout()
+    layout = m.layout
+    if layout = invalid then return
+
+    ApplyPickerNodeLayout(m.subtitlePanel, layout.panel)
+    ApplyPickerNodeLayout(m.audioPanel, layout.audioPanel)
+    ApplyPickerNodeLayout(m.title, layout.title)
+    ApplyPickerNodeLayout(m.languageHeader, layout.languageHeader)
+    ApplyPickerNodeLayout(m.trackHeader, layout.trackHeader)
+    ApplyPickerNodeLayout(m.subtitleDivider, layout.divider)
+    ApplyPickerNodeLayout(m.empty, layout.empty)
+    loopLayout = layout.language.loopSeparator
+    loopY = Int((layout.language.rowHeight - loopLayout.height) / 2)
+    if m.languageLoopRule <> invalid
+        m.languageLoopRule.translation = [0, loopY]
+        m.languageLoopRule.width = layout.language.width
+        m.languageLoopRule.height = loopLayout.height
+        m.languageLoopRule.opacity = loopLayout.opacity
+    end if
+
+    fadeRows = layout.language.edgeFadeRows
+    fadeHeight = layout.language.rowHeight + (fadeRows - 1) * layout.language.pitch
+    ApplyPickerNodeLayout(m.languageFadeTop, {
+        x: layout.language.x
+        y: layout.language.y
+        width: layout.language.width
+        height: fadeHeight
+    })
+    ApplyPickerNodeLayout(m.languageFadeBottom, {
+        x: layout.language.x
+        y: SubtitlePickerLanguageRowY(layout.language.slots - fadeRows)
+        width: layout.language.width
+        height: fadeHeight
+    })
+    if m.languageFadeTop <> invalid then m.languageFadeTop.loadDisplayMode = "scaleToFill"
+    if m.languageFadeBottom <> invalid then m.languageFadeBottom.loadDisplayMode = "scaleToFill"
+
+    for i = 0 to m.languageSlots.Count() - 1
+        slot = m.languageSlots[i]
+        row = layout.language
+        if slot.group <> invalid then slot.group.translation = [row.x, SubtitlePickerLanguageRowY(i)]
+        SetPickerNodeSize(slot.bg, row.width, row.rowHeight)
+        if slot.bg <> invalid then slot.bg.translation = [0, 0]
+        if slot.check <> invalid
+            checkY = Int((row.rowHeight - row.checkHeight) / 2)
+            checkX = row.width - row.checkRightInset - row.checkWidth
+            slot.check.translation = [checkX, checkY]
+            slot.check.width = row.checkWidth
+            slot.check.height = row.checkHeight
+        end if
+        if slot.text <> invalid
+            slot.text.translation = [row.textInsetX, row.textInsetY]
+            slot.text.width = row.width - row.textInsetX - row.textRightInset
+            slot.text.height = row.textHeight
+        end if
+    end for
+
+    trackLayout = layout.tracks
+    ApplyPickerNodeLayout(m.trackFocusLineTop, {
+        x: trackLayout.focusLineX
+        y: trackLayout.focusLineTopY
+        width: trackLayout.focusLineWidth
+        height: trackLayout.focusLineHeight
+    })
+    ApplyPickerNodeLayout(m.trackFocusLineBottom, {
+        x: trackLayout.focusLineX
+        y: trackLayout.focusLineBottomY
+        width: trackLayout.focusLineWidth
+        height: trackLayout.focusLineHeight
+    })
+    for i = 0 to m.trackSlots.Count() - 1
+        slot = m.trackSlots[i]
+        if slot.group <> invalid then slot.group.translation = [trackLayout.x, SubtitlePickerTrackRowY(i)]
+        if slot.text <> invalid
+            slot.text.width = trackLayout.width
+            slot.text.height = trackLayout.height
+            slot.text.translation = [0, 0]
+        end if
+    end for
+
+    ApplyPickerNodeLayout(m.audioHeader, layout.audio.header)
+    ApplyPickerNodeLayout(m.audioEmpty, layout.audio.empty)
+    audioLayout = layout.audio.rows
+    for i = 0 to m.audioSlots.Count() - 1
+        slot = m.audioSlots[i]
+        if slot.group <> invalid then slot.group.translation = [audioLayout.x, SubtitlePickerAudioRowY(i)]
+        SetPickerNodeSize(slot.bg, audioLayout.width, audioLayout.height)
+        if slot.bg <> invalid then slot.bg.translation = [0, 0]
+        if slot.check <> invalid
+            checkY = Int((audioLayout.height - audioLayout.checkHeight) / 2)
+            checkX = audioLayout.width - audioLayout.checkRightInset - audioLayout.checkWidth
+            slot.check.translation = [checkX, checkY]
+            slot.check.width = audioLayout.checkWidth
+            slot.check.height = audioLayout.checkHeight
+        end if
+        if slot.text <> invalid
+            slot.text.translation = [audioLayout.textInsetX, audioLayout.textInsetY]
+            slot.text.width = audioLayout.width - audioLayout.textInsetX - audioLayout.textRightInset
+            slot.text.height = audioLayout.textHeight
+        end if
+    end for
+
+    audioFadeRows = layout.audio.edgeFadeRows
+    audioFadeHeight = audioLayout.height + (audioFadeRows - 1) * audioLayout.pitch
+    ApplyPickerNodeLayout(m.audioFadeTop, {
+        x: audioLayout.x
+        y: audioLayout.y
+        width: audioLayout.width
+        height: audioFadeHeight
+    })
+    ApplyPickerNodeLayout(m.audioFadeBottom, {
+        x: audioLayout.x
+        y: SubtitlePickerAudioRowY(layout.audio.slots - audioFadeRows)
+        width: audioLayout.width
+        height: audioFadeHeight
+    })
+    if m.audioFadeTop <> invalid then m.audioFadeTop.loadDisplayMode = "scaleToFill"
+    if m.audioFadeBottom <> invalid then m.audioFadeBottom.loadDisplayMode = "scaleToFill"
+
+    audioLoop = layout.audio.loopSeparator
+    audioLoopY = Int((audioLayout.height - audioLoop.height) / 2)
+    if m.audioLoopRule <> invalid
+        m.audioLoopRule.translation = [0, audioLoopY]
+        m.audioLoopRule.width = audioLayout.width
+        m.audioLoopRule.height = audioLoop.height
+        m.audioLoopRule.opacity = audioLoop.opacity
+    end if
+end sub
+
+sub ApplyPickerNodeLayout(node as dynamic, rect as object)
+    if node = invalid or rect = invalid then return
+    node.translation = [rect.x, rect.y]
+    node.width = rect.width
+    node.height = rect.height
+end sub
+
+sub SetPickerNodeSize(node as dynamic, width as integer, height as integer)
+    if node = invalid then return
+    node.width = width
+    node.height = height
+end sub
+
 sub RefreshPickerTexts()
     if m.stores = invalid or m.stores.texts = invalid
         scene = m.top.getScene()
@@ -147,15 +306,18 @@ sub RefreshPickerTexts()
 end sub
 
 function SUBTITLE_PICKER_LANGUAGE_SLOTS() as integer
-    return 6
+    layout = SubtitlePickerLayout()
+    return layout.language.slots
 end function
 
 function SUBTITLE_PICKER_AUDIO_SLOTS() as integer
-    return 6
+    layout = SubtitlePickerLayout()
+    return layout.audio.slots
 end function
 
 function SUBTITLE_PICKER_TRACK_SLOTS() as integer
-    return 5
+    layout = SubtitlePickerLayout()
+    return layout.tracks.slots
 end function
 
 sub onOpenChanged()
@@ -191,7 +353,22 @@ sub OpenPicker()
     SyncLanguageFromList()
     EnsureLanguageVisible()
     BuildTrackOptions()
+    m.audioOptions = BuildAudioOptions(m.top.audioTracks)
     m.audioIndex = AudioOptionForSelection(m.audioOptions, m.selectedAudioTrack)
+    if m.audioOptions.Count() > 0 and m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
+        for i = 0 to m.audioOptions.Count() - 1
+            if m.audioOptions[i] = invalid or m.audioOptions[i].kind <> "loopSeparator"
+                m.audioIndex = i
+                exit for
+            end if
+        end for
+    end if
+    if m.selectedAudioTrack = "" and m.audioOptions.Count() > 0 and m.audioIndex >= 0 and m.audioIndex < m.audioOptions.Count()
+        opt = m.audioOptions[m.audioIndex]
+        if opt <> invalid and opt.kind <> "loopSeparator" and opt.track <> invalid and opt.track <> ""
+            m.selectedAudioTrack = opt.track
+        end if
+    end if
     EnsureAudioVisible()
 
     m.isOpen = true
@@ -230,6 +407,25 @@ sub RefreshPicker()
     m.audioOptions = BuildAudioOptions(m.top.audioTracks)
     if m.audioIndex >= m.audioOptions.Count() then m.audioIndex = m.audioOptions.Count() - 1
     if m.audioIndex < 0 then m.audioIndex = 0
+    if m.audioOptions.Count() > 0
+        if m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
+            m.audioIndex = AudioOptionForSelection(m.audioOptions, m.selectedAudioTrack)
+        end if
+        if m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
+            for i = 0 to m.audioOptions.Count() - 1
+                if m.audioOptions[i] = invalid or m.audioOptions[i].kind <> "loopSeparator"
+                    m.audioIndex = i
+                    exit for
+                end if
+            end for
+        end if
+    end if
+    if m.selectedAudioTrack = "" and m.audioOptions.Count() > 0 and m.audioIndex >= 0 and m.audioIndex < m.audioOptions.Count()
+        opt = m.audioOptions[m.audioIndex]
+        if opt <> invalid and opt.kind <> "loopSeparator" and opt.track <> invalid and opt.track <> ""
+            m.selectedAudioTrack = opt.track
+        end if
+    end if
     EnsureAudioVisible()
     Render()
 end sub
@@ -282,22 +478,25 @@ function BuildSubtitleLanguageItems(embeddedLanguages as object, addonLanguages 
             items.Push({ kind: "language", source: "addon", label: g.label, key: g.key, groupIndex: i })
         end for
     end if
+    items.Push({ kind: "loopSeparator", source: "loop", label: "", key: "", groupIndex: -1 })
     return items
 end function
 
 function SubtitleLanguageListSelectableIndex(items as object, index as integer) as boolean
     if items = invalid then return false
     if index < 0 or index >= items.Count() then return false
-    return items[index].kind <> "separator"
+    return items[index].kind <> "separator" and items[index].kind <> "loopSeparator"
 end function
 
 function NextSelectableLanguageListIndex(items as object, fromIndex as integer, delta as integer) as integer
     if items = invalid or items.Count() = 0 then return fromIndex
-    i = fromIndex + delta
-    while i >= 0 and i < items.Count()
-        if SubtitleLanguageListSelectableIndex(items, i) then return i
+    i = fromIndex
+    for attempts = 1 to items.Count()
         i = i + delta
-    end while
+        if i < 0 then i = items.Count() - 1
+        if i >= items.Count() then i = 0
+        if SubtitleLanguageListSelectableIndex(items, i) then return i
+    end for
     return fromIndex
 end function
 
@@ -430,6 +629,7 @@ function BuildAudioOptions(audioTracks as object) as object
             options.Push({ track: identifier, label: AudioTrackDisplayLabel(track), languageKey: langInfo.key, arabicFont: useArabicFont })
         end if
     end for
+    if options.Count() > 0 then options.Push({ kind: "loopSeparator", track: "", label: "", languageKey: "" })
     return options
 end function
 
@@ -442,19 +642,16 @@ function AudioOptionForSelection(options as object, selectedAudioTrack as string
 end function
 
 sub EnsureLanguageVisible()
-    shown = SUBTITLE_PICKER_LANGUAGE_SLOTS()
-    count = 0
-    if m.languageItems <> invalid then count = m.languageItems.Count()
-    if count <= shown
-        m.languageListOffset = 0
-        return
-    end if
-    if m.languageListIndex < m.languageListOffset then m.languageListOffset = m.languageListIndex
-    if m.languageListIndex >= m.languageListOffset + shown then m.languageListOffset = m.languageListIndex - shown + 1
-    maxOffset = count - shown
-    if m.languageListOffset > maxOffset then m.languageListOffset = maxOffset
-    if m.languageListOffset < 0 then m.languageListOffset = 0
+    layout = m.layout.language
+    ' The menu is a wheel: focus stays on its middle row and the visible window
+    ' wraps around the Off/last-language seam.
+    m.languageListOffset = m.languageListIndex - layout.focusSlot
 end sub
+
+function SubtitlePickerRowIsFaded(slotIndex as integer, hasOverflow as boolean, edgeFadeRows as integer, slots as integer) as boolean
+    if not hasOverflow then return false
+    return slotIndex < edgeFadeRows or slotIndex >= slots - edgeFadeRows
+end function
 
 sub EnsureTrackVisible()
     count = m.trackOptions.Count()
@@ -468,17 +665,9 @@ sub EnsureTrackVisible()
 end sub
 
 sub EnsureAudioVisible()
-    shown = SUBTITLE_PICKER_AUDIO_SLOTS()
-    count = m.audioOptions.Count()
-    if count <= shown
-        m.audioOffset = 0
-        return
-    end if
-    if m.audioIndex < m.audioOffset then m.audioOffset = m.audioIndex
-    if m.audioIndex >= m.audioOffset + shown then m.audioOffset = m.audioIndex - shown + 1
-    maxOffset = count - shown
-    if m.audioOffset > maxOffset then m.audioOffset = maxOffset
-    if m.audioOffset < 0 then m.audioOffset = 0
+    layout = m.layout.audio
+    ' Wheel: focus stays on the middle row and the visible window wraps.
+    m.audioOffset = m.audioIndex - layout.focusSlot
 end sub
 
 function SubtitleLanguageUsesArabicFont(key as string) as boolean
@@ -515,6 +704,7 @@ end function
 sub PaintSlot(slot as object, textValue as string, focused as boolean, selected as boolean, t as object)
     if slot = invalid then return
     if slot.bg <> invalid
+        slot.bg.visible = focused or selected
         if focused
             slot.bg.color = t.textWhite
         else if selected
@@ -558,66 +748,107 @@ sub Render()
     end if
     if m.audioHeader <> invalid then m.audioHeader.text = Lang("player", "subtitlePickerAudio")
     if m.empty <> invalid then m.empty.visible = false
+    if m.embeddedSection <> invalid
+        sectionLabel = Lang("player", "subtitlePickerEmbedded")
+        if m.embeddedSection.label <> sectionLabel then m.embeddedSection.label = sectionLabel
+        m.embeddedSection.visible = false
+    end if
+    if m.addonsSection <> invalid
+        sectionLabel = Lang("player", "subtitlePickerAddons")
+        if m.addonsSection.label <> sectionLabel then m.addonsSection.label = sectionLabel
+        m.addonsSection.visible = false
+    end if
+    if m.languageLoopSeparator <> invalid then m.languageLoopSeparator.visible = false
 
     selectedListIndex = SubtitleLanguageListIndexForSelection(m.languageItems, m.selectedSource, m.selectedTrackName, m.selectedSubtitleIndex, m.embeddedLanguages, m.addonLanguages, m.subtitleTracks)
+    itemCount = m.languageItems.Count()
+    hasLanguageOverflow = (itemCount > SUBTITLE_PICKER_LANGUAGE_SLOTS())
+    if m.languageFadeTop <> invalid then m.languageFadeTop.visible = (m.mode = "subtitles" and hasLanguageOverflow)
+    if m.languageFadeBottom <> invalid then m.languageFadeBottom.visible = (m.mode = "subtitles" and hasLanguageOverflow)
+    loopSeparatorShown = false
+    embeddedSectionShown = false
+    addonsSectionShown = false
+    seenLanguageItems = {}
     for i = 0 to SUBTITLE_PICKER_LANGUAGE_SLOTS() - 1
         slot = m.languageSlots[i]
         index = m.languageListOffset + i
-        if m.mode = "subtitles" and index < m.languageItems.Count()
-            item = m.languageItems[index]
-            focused = (m.column = 0 and index = m.languageListIndex)
-            selected = (item.kind <> "separator" and index = selectedListIndex)
-            slot.group.visible = true
-            slot.text.text = item.label
-            if item.kind = "separator"
-                if slot.bg <> invalid then slot.bg.visible = false
-                if slot.separator <> invalid then slot.separator.visible = true
-                slot.text.translation = [0, 7]
-                slot.text.font = "font:SmallestSystemFont"
-                slot.text.color = t.playerTextMuted
-                slot.text.opacity = 0.78
-                if slot.separator <> invalid
-                    measuredWidth = Len(item.label) * 8
-                    if m.languageMeasure <> invalid
-                        m.languageMeasure.text = item.label
-                        try
-                            bounds = m.languageMeasure.boundingRect()
-                            if bounds <> invalid and bounds.width > 0 then measuredWidth = Int(bounds.width)
-                        catch e
-                            ' Keep the conservative text-length estimate if layout isn't ready.
-                        end try
-                    end if
-                    lineX = measuredWidth + 12
-                    if lineX < 12 then lineX = 12
-                    lineWidth = 452 - lineX - 16
-                    if lineWidth < 0 then lineWidth = 0
-                    slot.separator.translation = [lineX, 16]
-                    slot.separator.width = lineWidth
-                end if
+        if m.mode = "subtitles" and itemCount > 0
+            while index < 0
+                index = index + itemCount
+            end while
+            while index >= itemCount
+                index = index - itemCount
+            end while
+            seenKey = index.ToStr()
+            if seenLanguageItems.DoesExist(seenKey)
+                slot.group.visible = false
             else
-                if slot.separator <> invalid then slot.separator.visible = false
-                slot.text.translation = [44, 7]
-                slot.text.opacity = 1.0
-                if slot.bg <> invalid
-                    slot.bg.visible = focused or selected
-                    if focused
-                        slot.bg.color = t.textWhite
-                    else
-                        slot.bg.color = t.playerControlSelected
+                seenLanguageItems[seenKey] = true
+                item = m.languageItems[index]
+                focused = (m.column = 0 and index = m.languageListIndex)
+                selected = (item.kind = "off" or item.kind = "language") and index = selectedListIndex
+                slot.text.text = item.label
+                if item.kind = "separator"
+                    slot.group.visible = false
+                    section = m.embeddedSection
+                    sectionShown = embeddedSectionShown
+                    if item.source = "addon"
+                        section = m.addonsSection
+                        sectionShown = addonsSectionShown
                     end if
-                end if
-                pickerFont = PickerFontForLangKey(item.key, 34)
-                if pickerFont <> invalid
-                    slot.text.font = pickerFont
+                    if section <> invalid
+                        if not sectionShown
+                            section.translation = [m.layout.language.x, SubtitlePickerLanguageRowY(i)]
+                            section.opacity = 1.0
+                            section.visible = true
+                            if item.source = "addon"
+                                addonsSectionShown = true
+                            else
+                                embeddedSectionShown = true
+                            end if
+                        end if
+                    end if
+                else if item.kind = "loopSeparator"
+                    slot.group.visible = false
+                    if not loopSeparatorShown and m.languageLoopSeparator <> invalid
+                        m.languageLoopSeparator.translation = [m.layout.language.x, SubtitlePickerLanguageRowY(i)]
+                        m.languageLoopSeparator.visible = true
+                        loopSeparatorShown = true
+                    end if
                 else
-                    slot.text.font = slot.defaultFont
-                end if
-                if focused
-                    slot.text.color = t.playerBg
-                else if selected
-                    slot.text.color = t.textWhite
-                else
-                    slot.text.color = t.playerTextMuted
+                    slot.group.visible = true
+                    slot.group.opacity = 1.0
+                    slot.text.opacity = 1.0
+                    if slot.bg <> invalid
+                        slot.bg.visible = focused
+                        if focused then slot.bg.color = t.textWhite
+                    end if
+                    if slot.check <> invalid
+                        slot.check.visible = selected
+                        if focused
+                            slot.check.blendColor = t.playerBg
+                        else
+                            slot.check.blendColor = t.textWhite
+                        end if
+                    end if
+                    emphasized = focused
+                    languageFontSize = 34
+                    if not emphasized and SubtitlePickerRowIsFaded(i, hasLanguageOverflow, m.layout.language.edgeFadeRows, SUBTITLE_PICKER_LANGUAGE_SLOTS()) then languageFontSize = 28
+                    pickerFont = PickerFontForLangKey(item.key, languageFontSize)
+                    if pickerFont <> invalid
+                        slot.text.font = pickerFont
+                    else if languageFontSize >= 32
+                        slot.text.font = slot.defaultFont
+                    else
+                        slot.text.font = "font:MediumSystemFont"
+                    end if
+                    if focused
+                        slot.text.color = t.playerBg
+                    else if selected
+                        slot.text.color = t.textWhite
+                    else
+                        slot.text.color = t.playerTextMuted
+                    end if
                 end if
             end if
         else
@@ -666,24 +897,83 @@ sub Render()
     end for
 
     audioCount = m.audioOptions.Count()
+    audioSelectableCount = 0
+    for each audioOpt in m.audioOptions
+        if audioOpt = invalid or audioOpt.kind <> "loopSeparator" then audioSelectableCount = audioSelectableCount + 1
+    end for
+    hasAudioOverflow = (audioCount > SUBTITLE_PICKER_AUDIO_SLOTS())
+    if m.audioFadeTop <> invalid then m.audioFadeTop.visible = (m.mode = "audio" and hasAudioOverflow)
+    if m.audioFadeBottom <> invalid then m.audioFadeBottom.visible = (m.mode = "audio" and hasAudioOverflow)
+    if m.audioLoopSeparator <> invalid then m.audioLoopSeparator.visible = false
     if m.audioEmpty <> invalid
         m.audioEmpty.text = Lang("player", "subtitlePickerAudioUnavailable")
-        m.audioEmpty.visible = (audioCount = 0)
+        m.audioEmpty.visible = (audioSelectableCount = 0)
     end if
+    seenAudioItems = {}
+    audioLoopSeparatorShown = false
     for i = 0 to SUBTITLE_PICKER_AUDIO_SLOTS() - 1
         slot = m.audioSlots[i]
         index = m.audioOffset + i
-        if m.mode = "audio" and index < audioCount
-            option = m.audioOptions[index]
-            selected = (option.track = m.selectedAudioTrack)
-            PaintSlot(slot, option.label, m.column = 5 and index = m.audioIndex, selected, t)
-            pickerFont = PickerFontForLangKey(option.languageKey, 34)
-            if pickerFont <> invalid
-                slot.text.font = pickerFont
+        if m.mode = "audio" and audioCount > 0
+            while index < 0
+                index = index + audioCount
+            end while
+            while index >= audioCount
+                index = index - audioCount
+            end while
+            seenKey = index.ToStr()
+            if seenAudioItems.DoesExist(seenKey)
+                slot.group.visible = false
             else
-                slot.text.font = slot.defaultFont
+                seenAudioItems[seenKey] = true
+                option = m.audioOptions[index]
+                isLoop = (option <> invalid and option.kind = "loopSeparator")
+                if isLoop
+                    slot.group.visible = false
+                    if not audioLoopSeparatorShown and m.audioLoopSeparator <> invalid
+                        m.audioLoopSeparator.translation = [m.layout.audio.rows.x, SubtitlePickerAudioRowY(i)]
+                        m.audioLoopSeparator.visible = true
+                        audioLoopSeparatorShown = true
+                    end if
+                else
+                    focused = (m.column = 5 and index = m.audioIndex)
+                    selected = (option.track = m.selectedAudioTrack)
+                    slot.group.visible = true
+                    slot.group.opacity = 1.0
+                    slot.text.opacity = 1.0
+                    slot.text.text = option.label
+                    if slot.bg <> invalid
+                        slot.bg.visible = focused
+                        if focused then slot.bg.color = t.textWhite
+                    end if
+                    if slot.check <> invalid
+                        slot.check.visible = selected
+                        if focused
+                            slot.check.blendColor = t.playerBg
+                        else
+                            slot.check.blendColor = t.textWhite
+                        end if
+                    end if
+                    emphasized = focused
+                    audioFontSize = 34
+                    if not emphasized and SubtitlePickerRowIsFaded(i, hasAudioOverflow, m.layout.audio.edgeFadeRows, SUBTITLE_PICKER_AUDIO_SLOTS()) then audioFontSize = 28
+                    pickerFont = PickerFontForLangKey(option.languageKey, audioFontSize)
+                    if pickerFont <> invalid
+                        slot.text.font = pickerFont
+                    else if audioFontSize >= 32
+                        slot.text.font = slot.defaultFont
+                    else
+                        slot.text.font = "font:MediumSystemFont"
+                    end if
+                    if focused
+                        slot.text.color = t.playerBg
+                    else if selected
+                        slot.text.color = t.textWhite
+                    else
+                        slot.text.color = t.playerTextMuted
+                    end if
+                end if
             end if
-            slot.group.visible = true
         else
             slot.group.visible = false
         end if
@@ -743,6 +1033,7 @@ sub CommitCurrentAudio()
     if m.audioOptions = invalid then return
     if m.audioIndex < 0 or m.audioIndex >= m.audioOptions.Count() then return
     option = m.audioOptions[m.audioIndex]
+    if option = invalid or option.kind = "loopSeparator" then return
     m.selectedAudioTrack = option.track
     m.top.selectedAudioTrack = option.track
     m.top.commitAudio = option
@@ -782,9 +1073,16 @@ sub MoveFocus(delta as integer)
     else if m.column = 5
         count = m.audioOptions.Count()
         if count = 0 then return
-        newIndex = m.audioIndex + delta
-        if newIndex < 0 then newIndex = 0
-        if newIndex >= count then newIndex = count - 1
+        newIndex = m.audioIndex
+        for attempts = 1 to count
+            newIndex = newIndex + delta
+            if newIndex < 0 then newIndex = count - 1
+            if newIndex >= count then newIndex = 0
+            option = m.audioOptions[newIndex]
+            if option = invalid or option.kind <> "loopSeparator"
+                exit for
+            end if
+        end for
         if newIndex = m.audioIndex then return
         m.audioIndex = newIndex
         EnsureAudioVisible()

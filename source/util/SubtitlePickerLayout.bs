@@ -1,0 +1,91 @@
+' Single source of truth for the SubtitlePicker's geometry. Change these values
+' to tune the tray; ApplyPickerLayout and the row/section renderers consume them.
+function SubtitlePickerLayout() as object
+    return {
+        panel: { x: 140, y: 680, width: 1640, height: 400 }
+        audioPanel: { x: 570, y: 680, width: 780, height: 400 }
+        title: { x: 180, y: 686, width: 1560, height: 34 }
+        languageHeader: { x: 180, y: 726, width: 470, height: 26 }
+        trackHeader: { x: 720, y: 726, width: 1020, height: 26 }
+        divider: { x: 690, y: 686, width: 2, height: 380 }
+        empty: { x: 180, y: 810, width: 452, height: 48 }
+        language: {
+            slots: 5
+            focusSlot: 2
+            x: 190
+            y: 762
+            pitch: 62
+            width: 452
+            rowHeight: 58
+            checkWidth: 34
+            checkHeight: 34
+            checkRightInset: 18
+            textInsetX: 44
+            textInsetY: 12
+            textHeight: 34
+            textRightInset: 64
+            sectionLabelHeight: 34
+            separatorFont: "font:SmallestSystemFont"
+            separatorLineHeight: 2
+            separatorGap: 12
+            separatorRightInset: 0
+            loopSeparator: { height: 2, opacity: 0.55 }
+            edgeFadeRows: 2
+            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
+            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
+        }
+        tracks: {
+            slots: 5
+            x: 1130
+            y: 790
+            pitch: 54
+            width: 200
+            height: 48
+            focusLineX: 1100
+            focusLineWidth: 260
+            focusLineHeight: 2
+            focusLineTopY: 892
+            focusLineBottomY: 949
+        }
+        audio: {
+            slots: 5
+            focusSlot: 2
+            header: { x: 630, y: 702, width: 660, height: 42 }
+            empty: { x: 674, y: 893, width: 592, height: 34 }
+            rows: {
+                x: 630
+                y: 762
+                pitch: 62
+                width: 660
+                height: 58
+                checkWidth: 34
+                checkHeight: 34
+                checkRightInset: 18
+                textInsetX: 44
+                textInsetY: 12
+                textRightInset: 64
+                textHeight: 34
+            }
+            edgeFadeRows: 2
+            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
+            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
+            loopSeparator: { height: 2, opacity: 0.55 }
+        }
+        effects: { panelRadius: 4, panelBorderWidth: 2, controlRadius: 4 }
+    }
+end function
+
+function SubtitlePickerLanguageRowY(index as integer) as integer
+    layout = SubtitlePickerLayout()
+    return layout.language.y + index * layout.language.pitch
+end function
+
+function SubtitlePickerTrackRowY(index as integer) as integer
+    layout = SubtitlePickerLayout()
+    return layout.tracks.y + index * layout.tracks.pitch
+end function
+
+function SubtitlePickerAudioRowY(index as integer) as integer
+    layout = SubtitlePickerLayout()
+    return layout.audio.rows.y + index * layout.audio.rows.pitch
+end function

@@ -5821,6 +5821,9 @@ function checkCustomSubtitleRendererContract() {
     const player = code(read('components/PlayerScreen.brs'));
     const pickerXml = read('components/SubtitlePicker.xml');
     const pickerBrs = code(read('components/SubtitlePicker.brs'));
+    const pickerLayout = code(read('source/util/SubtitlePickerLayout.bs'));
+    const pickerSectionXml = read('components/SubtitlePickerSection.xml');
+    const pickerSectionBrs = code(read('components/SubtitlePickerSection.brs'));
     const cueTask = code(read('components/SubtitleCueTask.brs'));
     const cueTaskXml = read('components/SubtitleCueTask.xml');
     const captionStyle = read('source/util/CaptionStyle.bs');
@@ -6058,25 +6061,24 @@ function checkCustomSubtitleRendererContract() {
     if (/subtitlePickerHint/.test(xml) || /subtitlePickerHint/.test(player) || /subtitlePickerHint/.test(pickerXml) || /subtitlePickerHint/.test(pickerBrs)) {
         err('subtitle picker still paints the navigation hint — the lean picker has no instruction label');
     }
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= 4; i++) {
         for (const id of [`audioTrackSlot${i}`, `audioTrackBg${i}`, `audioTrackText${i}`]) {
             if (!new RegExp(`id="${id}"`).test(pickerXml)) {
                 err(`SubtitlePicker.xml has no ${id} — the picker's static row slots are incomplete`);
             }
         }
     }
-    for (let i = 1; i <= 6; i++) {
-        for (const id of [`subtitleLanguageSlot${i}`, `subtitleLanguageText${i}`, `subtitleLanguageBg${i}`, `subtitleLanguageSeparator${i}`]) {
+    for (let i = 1; i <= 5; i++) {
+        for (const id of [`subtitleLanguageSlot${i}`, `subtitleLanguageText${i}`, `subtitleLanguageBg${i}`]) {
             if (!new RegExp(`id="${id}"`).test(pickerXml)) {
-                err(`SubtitlePicker.xml has no ${id} — padded language row slots are incomplete`);
+                err(`SubtitlePicker.xml has no ${id} — five visible language slots are incomplete`);
             }
         }
     }
-    const audioRows = [...pickerXml.matchAll(/<Group id="audioTrackSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
-    if (audioRows.length !== 6 || audioRows.some((y, i) => i > 0 && y - audioRows[i - 1] !== 50) ||
-        !/id="audioTrackBg1" width="660" height="48"/.test(pickerXml) ||
-        !/id="audioTrackText1" width="592" height="34" translation="\[44, 7\]" font="font:LargeSystemFont"/.test(pickerXml)) {
-        err('audio rows should share the padded, larger monochrome language-chip treatment');
+    if (!/<SubtitlePickerSection id="subtitleEmbeddedSection"\s*\/>/.test(pickerXml) ||
+        !/<SubtitlePickerSection id="subtitleAddonsSection"\s*\/>/.test(pickerXml) ||
+        !/id="sectionLabel"/.test(pickerSectionXml) || !/id="sectionRule"/.test(pickerSectionXml)) {
+        err('Embedded/Add-ons headings must be two instances of the same reusable section component');
     }
     if (!/function AudioTrackDisplayLabel\(track as object\)/.test(pickerBrs) ||
         !/return info\.label/.test(pickerBody('AudioTrackDisplayLabel')) ||
@@ -6098,16 +6100,51 @@ function checkCustomSubtitleRendererContract() {
     if (/id="subtitleEmbeddedHeader"|id="subtitleAddonHeader"|id="subtitleOffOption"/.test(pickerXml)) {
         err('language list separators/Off must be items in the unified scrollable list, not fixed-position nodes');
     }
-    const panel = /<Rectangle id="subtitlePickerPanel"[^>]*\/>/.exec(pickerXml);
-    if (!panel || !/width="1640"/.test(panel[0]) || !/height="400"/.test(panel[0])) {
-        err('subtitlePickerPanel no longer matches the wider lower-player subtitle card');
+    if (!/panel:\s*\{\s*x:\s*140,\s*y:\s*680,\s*width:\s*1640,\s*height:\s*400\s*\}/.test(pickerLayout) ||
+        !/audioPanel:\s*\{\s*x:\s*570,\s*y:\s*680,\s*width:\s*780,\s*height:\s*400\s*\}/.test(pickerLayout) ||
+        !/language:\s*\{[\s\S]*?slots:\s*5/.test(pickerLayout) ||
+        !/rowHeight:\s*58/.test(pickerLayout) || !/pitch:\s*62/.test(pickerLayout)) {
+        err('SubtitlePickerLayout must own the card geometry and preserve five visible language rows');
     }
-    const audioPanel = /<Rectangle id="audioPickerPanel"[^>]*\/>/.exec(pickerXml);
-    if (!audioPanel || !/width="780"/.test(audioPanel[0]) || !/height="400"/.test(audioPanel[0])) {
-        err('audioPickerPanel is missing or no longer forms the centered audio card');
+    if (!/audio:\s*\{[\s\S]*?slots:\s*5[\s\S]*?focusSlot:\s*2[\s\S]*?rows:\s*\{[\s\S]*?pitch:\s*62[\s\S]*?height:\s*58[\s\S]*?checkRightInset:\s*18[\s\S]*?textInsetX:\s*44/.test(pickerLayout) ||
+        !/audioFadeTop/.test(pickerXml) || !/audioFadeBottom/.test(pickerXml) ||
+        !/audioTrackCheck1/.test(pickerXml) ||
+        !/m\.audioOffset\s*=\s*m\.audioIndex\s*-\s*layout\.focusSlot/.test(pickerBody('EnsureAudioVisible'))) {
+        err('audio picker should use the same wheel, fade, and checkmark style as the language list');
     }
-    if (!/translation="\[140, 680\]"/.test(panel[0]) || !/translation="\[570, 680\]"/.test(audioPanel[0])) {
-        err('subtitle/audio tray cards must sit flush against the bottom of the screen');
+    if (!/focusSlot:\s*2/.test(pickerLayout) || !/loopSeparator:\s*\{\s*height:\s*2,\s*opacity:\s*0\.55\s*\}/.test(pickerLayout) ||
+        !/subtitleLanguageLoopSeparator/.test(pickerXml) || !/subtitleLanguageLoopRule/.test(pickerXml) ||
+        !/kind:\s*"loopSeparator"/.test(pickerBody('BuildSubtitleLanguageItems')) ||
+        !/items\[index\]\.kind <> "loopSeparator"/.test(pickerBody('SubtitleLanguageListSelectableIndex')) ||
+        !/if i < 0 then i = items\.Count\(\) - 1/.test(pickerBody('NextSelectableLanguageListIndex')) ||
+        !/if i >= items\.Count\(\) then i = 0/.test(pickerBody('NextSelectableLanguageListIndex')) ||
+        !/while index < 0[\s\S]*?index = index \+ itemCount/.test(pickerBody('Render')) ||
+        !/while index >= itemCount[\s\S]*?index = index - itemCount/.test(pickerBody('Render')) ||
+        !/languageLoopSeparator\.translation\s*=\s*\[m\.layout\.language\.x, SubtitlePickerLanguageRowY\(i\)\]/.test(pickerBody('Render')) ||
+        !/edgeFadeRows:\s*2/.test(pickerLayout) ||
+        !/subtitleLanguageFadeTop/.test(pickerXml) || !/subtitleLanguageFadeBottom/.test(pickerXml) ||
+        !/m\.languageFadeTop\.visible\s*=\s*\(m\.mode = "subtitles" and hasLanguageOverflow\)/.test(pickerBody('Render')) ||
+        !/m\.languageFadeBottom\.visible\s*=\s*\(m\.mode = "subtitles" and hasLanguageOverflow\)/.test(pickerBody('Render')) ||
+        !/SubtitlePickerRowIsFaded\(i, hasLanguageOverflow,\s*m\.layout\.language\.edgeFadeRows,\s*SUBTITLE_PICKER_LANGUAGE_SLOTS\(\)\)/.test(pickerBody('Render')) ||
+        !/slotIndex < edgeFadeRows/.test(pickerBody('SubtitlePickerRowIsFaded')) ||
+        !/slotIndex >= slots - edgeFadeRows/.test(pickerBody('SubtitlePickerRowIsFaded'))) {
+        err('language list must loop across its seam marker and fade both edges while shrinking only faded unselected rows');
+    }
+    if (/translation="\[|(?:width|height)="\d/.test(pickerXml) ||
+        !/ApplyPickerLayout\(\)/.test(pickerBrs) ||
+        !/SubtitlePickerLayout\.bs/.test(pickerXml)) {
+        err('SubtitlePicker.xml must stay structural while one layout config owns all picker geometry');
+    }
+    if (!/ApplyPickerNodeLayout\(m\.subtitlePanel, layout\.panel\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/ApplyPickerNodeLayout\(m\.audioPanel, layout\.audioPanel\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/SubtitlePickerLanguageRowY\(i\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/SubtitlePickerAudioRowY\(i\)/.test(pickerBody('ApplyPickerLayout'))) {
+        err('ApplyPickerLayout must position all panels and repeated rows from the shared layout config');
+    }
+    if (!/SUBTITLE_PICKER_LANGUAGE_SLOTS\(\) as integer[\s\S]*?return layout\.language\.slots/.test(pickerBrs) ||
+        !/SUBTITLE_PICKER_AUDIO_SLOTS\(\) as integer[\s\S]*?return layout\.audio\.slots/.test(pickerBrs) ||
+        !/SUBTITLE_PICKER_TRACK_SLOTS\(\) as integer[\s\S]*?return layout\.tracks\.slots/.test(pickerBrs)) {
+        err('visible slot counts must come from SubtitlePickerLayout, not duplicated constants');
     }
     if (!/m\.subtitleContent\.visible\s*=\s*\(m\.mode\s*=\s*"subtitles"\)/.test(pickerBrs) ||
         !/m\.audioContent\.visible\s*=\s*\(m\.mode\s*=\s*"audio"\)/.test(pickerBrs)) {
@@ -6116,11 +6153,15 @@ function checkCustomSubtitleRendererContract() {
     if (/subtitlePickerScrim/.test(pickerXml) || /subtitlePickerScrim/.test(pickerBrs) || /subtitlePickerScrim/.test(player)) {
         err('the tray paints an opaque scrim behind the cards instead of keeping the surrounding video transparent');
     }
-    const trackRows = [...pickerXml.matchAll(/<Group id="subtitleTrackSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
-    if (trackRows.length !== 5 || trackRows.some((y, i) => i > 0 && y - trackRows[i - 1] !== 54) ||
+    const trackRows = [...pickerXml.matchAll(/<Group id="subtitleTrackSlot\d+"/g)];
+    if (trackRows.length !== 5 ||
         !/id="subtitleTrackFocusLineTop"/.test(pickerXml) || !/id="subtitleTrackFocusLineBottom"/.test(pickerXml) ||
         !/id="subtitleTrackText3"[^>]*font="font:LargeBoldSystemFont"/.test(pickerXml)) {
         err('subtitle variants must be a five-item centered wheel with a larger center number and framing rules');
+    }
+    if (!/tracks:\s*\{[\s\S]*?slots:\s*5[\s\S]*?pitch:\s*54/.test(pickerLayout) ||
+        !/effects:\s*\{\s*panelRadius:\s*4,\s*panelBorderWidth:\s*2,\s*controlRadius:\s*4\s*\}/.test(pickerLayout)) {
+        err('track carousel and corner radii must be tuned through SubtitlePickerLayout');
     }
     if (!/m\.trackOffset\s*=\s*m\.trackIndex\s*-\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('EnsureTrackVisible')) ||
         !/centerSlot\s*=\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('Render')) ||
@@ -6133,7 +6174,8 @@ function checkCustomSubtitleRendererContract() {
     if (!/m\.subtitlePanel\.color = t\.playerCard/.test(pickerBrs) ||
         !/m\.audioPanel\.color = t\.playerCard/.test(pickerBrs) ||
         !/slot\.bg\.color = t\.textWhite/.test(pickerBrs) ||
-        !/slot\.bg\.color = t\.playerControlSelected/.test(pickerBrs)) {
+        !/slot\.bg\.color = t\.playerControlSelected/.test(pickerBrs) ||
+        !/slot\.bg\.visible = focused or selected/.test(pickerBody('PaintSlot'))) {
         err('the picker needs opaque black surfaces and clear monochrome focus/selection states');
     }
     if (/subtitleLanguageIndicator/.test(pickerXml + pickerBrs)) {
@@ -6141,21 +6183,6 @@ function checkCustomSubtitleRendererContract() {
     }
     if (/subtitleDelay|m\.column\s*=\s*3/.test(pickerXml + pickerBrs)) {
         err('the visual-only delay pane must stay out of the picker until the feature works');
-    }
-    if (!/CreatePickerEffect\(8/.test(pickerBrs) || !/CreatePickerEffect\(4/.test(pickerBrs)) {
-        err('picker cards and chips must use the smaller Effect-node corner radii');
-    }
-    const languageRows = [...pickerXml.matchAll(/<Group id="subtitleLanguageSlot\d+" translation="\[\d+, (\d+)\]"/g)].map(m => Number(m[1]));
-    if (languageRows.length !== 6 || languageRows.some((y, i) => i > 0 && y - languageRows[i - 1] !== 50) ||
-        !/translation="\[180, 746\]"/.test(pickerXml) || !/subtitleLanguageSlot1" translation="\[180,/.test(pickerXml) ||
-        !/slot\.text\.translation\s*=\s*\[0, 7\]/.test(pickerBrs) || !/slot\.text\.translation\s*=\s*\[44, 7\]/.test(pickerBrs) ||
-        !/slot\.text\.font\s*=\s*"font:SmallestSystemFont"/.test(pickerBrs) ||
-        !/slot\.separator\.visible\s*=\s*true/.test(pickerBrs) || !/subtitleLanguageSeparator1/.test(pickerXml) ||
-        !/m\.languageMeasure\.boundingRect\(\)/.test(pickerBrs) || !/lineWidth\s*=\s*452\s*-\s*lineX\s*-\s*16/.test(pickerBrs) ||
-        !/font="font:LargeSystemFont"/.test(pickerXml) || !/height="48"/.test(pickerXml) ||
-        !/translation="\[44, 7\]" width="388" height="34"/.test(pickerXml) ||
-        !/PickerFontForLangKey\(item\.key, 34\)/.test(pickerBrs) || !/SUBTITLE_PICKER_LANGUAGE_SLOTS\(\) as integer[\s\S]*?return 6/.test(pickerBrs)) {
-        err('language labels need generous chip padding, larger text, and left-aligned section labels with a measured rule');
     }
     if (!/m\.video\.enableUI\s*=\s*false/.test(body('OpenSubtitlePicker')) ||
         !/m\.video\.enableUI\s*=\s*m\.subtitlePickerPreviousEnableUi/.test(body('CloseSubtitlePicker'))) {
@@ -6177,7 +6204,7 @@ function checkCustomSubtitleRendererContract() {
     }
     const pickerLook = pickerBrs;
     if (/t\.accent(?:Focus|Dim|Clear|Faint|Warm|Info)?/.test(pickerLook) ||
-        !/CreatePickerEffect\(8/.test(pickerLook) || !/CreatePickerEffect\(4/.test(pickerLook)) {
+        !/m\.layout\.effects\.panelRadius/.test(pickerLook) || !/m\.layout\.effects\.controlRadius/.test(pickerLook)) {
         err('subtitle picker must stay monochrome with chip-like rounded card treatment');
     }
     const texts = JSON.parse(read('source/util/texts.json'));
