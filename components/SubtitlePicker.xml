@@ -8,12 +8,15 @@
         <field id="selectedSubtitleSource" type="string" value="off" />
         <field id="selectedSubtitleIndex" type="integer" value="-1" />
         <field id="selectedAudioTrack" type="string" value="" />
+        <field id="subtitleDelaySeconds" type="float" value="0.0" alwaysNotify="true" />
+        <field id="subtitleDelayEnabled" type="boolean" value="false" alwaysNotify="true" />
         <field id="open" type="boolean" value="false" alwaysNotify="true" />
         <field id="closeRequested" type="boolean" alwaysNotify="true" />
         <field id="previewTrack" type="assocarray" alwaysNotify="true" />
         <field id="commitTrack" type="assocarray" alwaysNotify="true" />
         <field id="commitAudio" type="assocarray" alwaysNotify="true" />
         <field id="disableSubtitles" type="boolean" alwaysNotify="true" />
+        <field id="delayChanged" type="float" value="0.0" alwaysNotify="true" />
     </interface>
 
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
@@ -21,6 +24,7 @@
     <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/SubtitlePickerLayout.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleSync.bs" />
     <script type="text/brightscript" uri="pkg:/components/SubtitlePicker.brs" />
 
     <children>
@@ -44,7 +48,12 @@
                     id="subtitlePickerTrackHeader"
                     font="font:SmallBoldSystemFont"
                     vertAlign="center" />
+                <Label
+                    id="subtitleSyncHeader"
+                    font="font:SmallBoldSystemFont"
+                    vertAlign="center" />
                 <Rectangle id="subtitlePickerDivider" />
+                <Rectangle id="subtitleSyncDivider" />
                 <Label id="subtitlePickerEmpty" font="font:MediumSystemFont" vertAlign="center" visible="false" />
 
                 <Group id="subtitleLanguageSlot1" visible="false"><Rectangle id="subtitleLanguageBg1" /><Poster id="subtitleLanguageCheck1" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText1" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
@@ -67,6 +76,17 @@
                 <Group id="subtitleTrackSlot3" visible="false"><Label id="subtitleTrackText3" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
                 <Group id="subtitleTrackSlot4" visible="false"><Label id="subtitleTrackText4" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
                 <Group id="subtitleTrackSlot5" visible="false"><Label id="subtitleTrackText5" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+
+                <Group id="subtitleSyncGroup">
+                    <Rectangle id="subtitleSyncPlusBg" visible="false" />
+                    <Rectangle id="subtitleSyncPlusHighlight" visible="false" />
+                    <Label id="subtitleSyncPlus" text="+" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
+                    <Label id="subtitleSyncValue" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
+                    <Rectangle id="subtitleSyncMinusBg" visible="false" />
+                    <Rectangle id="subtitleSyncMinusHighlight" visible="false" />
+                    <Label id="subtitleSyncMinus" text="-" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
+                    <Label id="subtitleSyncHint" font="font:SmallestSystemFont" horizAlign="center" vertAlign="center" wrap="true" />
+                </Group>
             </Group>
 
             <Group id="audioPickerContent" visible="false">
@@ -85,6 +105,12 @@
                 <Poster id="audioFadeTop" uri="pkg:/images/subtitle_language_fade_top.png" loadDisplayMode="scaleToFill" visible="false" />
                 <Poster id="audioFadeBottom" uri="pkg:/images/subtitle_language_fade_bottom.png" loadDisplayMode="scaleToFill" visible="false" />
             </Group>
+            <Animation id="subtitleSyncPlusPulse" duration="0.35" repeat="false" easeFunction="outQuad">
+                <FloatFieldInterpolator id="subtitleSyncPlusPulseInterp" fieldToInterp="subtitleSyncPlusHighlight.opacity" key="[0.0, 1.0]" keyValue="[0.28, 0.0]" />
+            </Animation>
+            <Animation id="subtitleSyncMinusPulse" duration="0.35" repeat="false" easeFunction="outQuad">
+                <FloatFieldInterpolator id="subtitleSyncMinusPulseInterp" fieldToInterp="subtitleSyncMinusHighlight.opacity" key="[0.0, 1.0]" keyValue="[0.28, 0.0]" />
+            </Animation>
         </Group>
     </children>
 </component>

@@ -6,8 +6,10 @@ function SubtitlePickerLayout() as object
         audioPanel: { x: 570, y: 680, width: 780, height: 400 }
         title: { x: 180, y: 686, width: 1560, height: 34 }
         languageHeader: { x: 180, y: 726, width: 470, height: 26 }
-        trackHeader: { x: 720, y: 726, width: 1020, height: 26 }
+        trackHeader: { x: 720, y: 726, width: 360, height: 26 }
+        syncHeader: { x: 1200, y: 726, width: 540, height: 26 }
         divider: { x: 690, y: 686, width: 2, height: 380 }
+        syncDivider: { x: 1160, y: 686, width: 2, height: 380 }
         empty: { x: 180, y: 810, width: 452, height: 48 }
         language: {
             slots: 5
@@ -36,16 +38,31 @@ function SubtitlePickerLayout() as object
         }
         tracks: {
             slots: 5
-            x: 1130
+            x: 830
             y: 790
             pitch: 54
             width: 200
             height: 48
-            focusLineX: 1100
+            focusLineX: 800
             focusLineWidth: 260
             focusLineHeight: 2
             focusLineTopY: 892
             focusLineBottomY: 949
+        }
+        sync: {
+            x: 1200
+            y: 790
+            width: 540
+            height: 260
+            buttonSize: 56
+            buttonIconSize: 34
+            plusY: 796
+            valueY: 866
+            valueHeight: 56
+            minusY: 936
+            hintY: 1010
+            hintHeight: 28
+            disabledOpacity: 0.35
         }
         audio: {
             slots: 5

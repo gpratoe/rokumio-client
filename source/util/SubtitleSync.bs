@@ -1,0 +1,70 @@
+' Pure helpers for subtitle synchronization. Custom/addon subtitles are rendered
+' by the app from parsed cues; embedded subtitles are Roku-native and cannot be
+' delayed by this path.
+
+function SubtitleDelayStepSeconds() as float
+    return 0.25
+end function
+
+function SubtitleDelayMinSeconds() as float
+    return -10.0
+end function
+
+function SubtitleDelayMaxSeconds() as float
+    return 10.0
+end function
+
+function SubtitleDelayClamp(seconds as dynamic) as float
+    value = 0.0
+    if seconds <> invalid
+        if GetInterface(seconds, "ifFloat") <> invalid or GetInterface(seconds, "ifInt") <> invalid or GetInterface(seconds, "ifDouble") <> invalid
+            value = seconds
+        end if
+    end if
+    minValue = SubtitleDelayMinSeconds()
+    maxValue = SubtitleDelayMaxSeconds()
+    if value < minValue then value = minValue
+    if value > maxValue then value = maxValue
+    ' Keep the value on the 0.25s grid to avoid float display drift.
+    sign = 1.0
+    if value < 0 then sign = -1.0
+    return Int((Abs(value) / 0.25) + 0.0001) * 0.25 * sign
+end function
+
+function SubtitleDelayStep(currentSeconds as dynamic, direction as integer) as float
+    delta = SubtitleDelayStepSeconds()
+    if direction < 0 then delta = 0 - delta
+    return SubtitleDelayClamp(currentSeconds + delta)
+end function
+
+function SubtitleDelayAdjustedPosition(position as dynamic, delaySeconds as dynamic) as dynamic
+    if position = invalid then return invalid
+    delay = SubtitleDelayClamp(delaySeconds)
+    adjusted = position - delay
+    if adjusted < 0 then adjusted = 0
+    return adjusted
+end function
+
+function SubtitleDelayFormat(seconds as dynamic) as string
+    value = SubtitleDelayClamp(seconds)
+    sign = "+"
+    if value < 0
+        sign = "-"
+        value = Abs(value)
+    else if value = 0
+        sign = ""
+    end if
+    whole = Int(value)
+    hundredths = Int(((value - whole) * 100) + 0.0001)
+    if hundredths >= 100
+        whole = whole + 1
+        hundredths = hundredths - 100
+    end if
+    if hundredths mod 10 = 0
+        tenths = Int(hundredths / 10)
+        return sign + whole.ToStr() + "." + tenths.ToStr()
+    end if
+    frac = hundredths.ToStr()
+    if hundredths < 10 then frac = "0" + frac
+    return sign + whole.ToStr() + "." + frac
+end function

@@ -107,6 +107,7 @@ sub init()
     m.subtitleCueUrl = ""
     m.subtitleCues = []
     m.activeCueIndex = -1
+    m.subtitleDelaySeconds = 0.0
     m.customCaptionActive = false
     m.nativeCaptionsActive = false
     m.captionStyle = CaptionStyleDefaults()
@@ -943,41 +944,49 @@ sub ApplySubtitleIndex(content as object)
 
     selected = SelectedSubtitleTrack()
     if selected <> "" and SubtitleRawIndexForTrackName(selected) >= 0
+        if m.subtitlePickerSelectedSource <> "addon" or m.subtitlePickerSelectedTrackName <> selected then m.subtitleDelaySeconds = 0.0
         m.subtitlePickerSelectedSource = "addon"
         m.subtitlePickerSelectedTrackName = selected
         SetCaptionMode("off")
         ClearSubtitleTrack()
         LoadSubtitleCues(selected)
         UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
         return
     end if
 
     current = CurrentSubtitleTrack()
     if m.subtitlePickerSelectedSource = "embedded" and current <> "" and SubtitleRawIndexForTrackName(current) < 0
+        m.subtitleDelaySeconds = 0.0
         SetCaptionMode("On")
         LoadSubtitleCues("")
         HideCustomSubtitles()
         UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
         return
     end if
 
     if m.subtitleIndex < 0
         m.subtitlePickerSelectedSource = "off"
         m.subtitlePickerSelectedTrackName = ""
+        m.subtitleDelaySeconds = 0.0
         SetCaptionMode("off")
         ClearSubtitleTrack()
         LoadSubtitleCues("")
         UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
         return
     end if
 
     ' Addon index selected but URL not usable - clear safely.
     m.subtitlePickerSelectedSource = "off"
     m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
     SetCaptionMode("off")
     ClearSubtitleTrack()
     LoadSubtitleCues("")
     UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
 end sub
 
 ' The TrackName URL of the picked raw track — the same URL BuildSubtitleTracks
@@ -1516,13 +1525,14 @@ sub RenderSubtitleAt(position as dynamic)
 end sub
 
 function CueIndexAt(position as dynamic) as integer
-    if position = invalid then return -1
+    adjustedPosition = SubtitleDelayAdjustedPosition(position, m.subtitleDelaySeconds)
+    if adjustedPosition = invalid then return -1
     if m.subtitleCues = invalid then return -1
     count = m.subtitleCues.Count()
     for i = 0 to count - 1
         cue = m.subtitleCues[i]
         if cue <> invalid and cue.start <> invalid and cue.finish <> invalid
-            if position >= cue.start and position < cue.finish then return i
+            if adjustedPosition >= cue.start and adjustedPosition < cue.finish then return i
         end if
     end for
     return -1
@@ -1707,6 +1717,7 @@ sub InitSubtitlePicker()
     m.subtitlePicker.ObserveField("commitTrack", "onSubtitlePickerCommitTrack")
     m.subtitlePicker.ObserveField("commitAudio", "onSubtitlePickerCommitAudio")
     m.subtitlePicker.ObserveField("disableSubtitles", "onSubtitlePickerDisableSubtitles")
+    m.subtitlePicker.ObserveField("delayChanged", "onSubtitlePickerDelayChanged")
 end sub
 
 sub InitPlaybackControls()
@@ -1832,6 +1843,49 @@ sub ShowPlaybackFeedback(isPlaying as boolean)
     if m.playbackFeedback <> invalid then m.playbackFeedback.callFunc("Show", isPlaying)
 end sub
 
+function SubtitleDelayAdjustable() as boolean
+    return m.subtitlePickerSelectedSource = "addon" and m.subtitleIndex >= 0
+end function
+
+sub ResetSubtitleDelay()
+    if m.subtitleDelaySeconds = 0.0 then return
+    m.subtitleDelaySeconds = 0.0
+    SyncSubtitlePickerDelay()
+    if SubtitleDelayAdjustable() or m.subtitleCues.Count() > 0
+        m.activeCueIndex = -1
+        RenderSubtitleAt(CurrentVideoPosition())
+    end if
+end sub
+
+sub SetSubtitleDelay(delaySeconds as dynamic, showFeedback = false as boolean)
+    clamped = SubtitleDelayClamp(delaySeconds)
+    if clamped = m.subtitleDelaySeconds
+        if showFeedback then ShowSubtitleDelayFeedback()
+        return
+    end if
+    m.subtitleDelaySeconds = clamped
+    SyncSubtitlePickerDelay()
+    m.activeCueIndex = -1
+    RenderSubtitleAt(CurrentVideoPosition())
+    if showFeedback then ShowSubtitleDelayFeedback()
+end sub
+
+sub AdjustSubtitleDelay(direction as integer)
+    if not SubtitleDelayAdjustable() then return
+    SetSubtitleDelay(SubtitleDelayStep(m.subtitleDelaySeconds, direction), true)
+end sub
+
+sub ShowSubtitleDelayFeedback()
+    if m.playbackFeedback = invalid then return
+    m.playbackFeedback.callFunc("ShowText", SubtitleDelayFormat(m.subtitleDelaySeconds))
+end sub
+
+sub SyncSubtitlePickerDelay()
+    if m.subtitlePicker = invalid then return
+    if m.subtitlePicker.HasField("subtitleDelaySeconds") then m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    if m.subtitlePicker.HasField("subtitleDelayEnabled") then m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
+end sub
+
 function SeekVideoTo(position as dynamic) as boolean
     if m.video = invalid or not m.video.HasField("seek") then return false
     if position = invalid then return false
@@ -1856,6 +1910,8 @@ sub RefreshOpenSubtitlePickerData()
     m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
     m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
     m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+    m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
     if m.video <> invalid and m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
         m.subtitlePicker.audioTracks = m.video.availableAudioTracks
     else
@@ -2123,6 +2179,8 @@ sub OpenSubtitlePicker(entryButton = 1 as integer)
     m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
     m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
     m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
+    m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
     if entryButton = 2
         m.subtitlePicker.mode = "audio"
     else
@@ -2155,8 +2213,13 @@ end sub
 sub onSubtitlePickerPreviewTrack()
     option = m.subtitlePicker.previewTrack
     if option = invalid then return
+    previousSource = m.subtitlePickerSelectedSource
+    previousTrackName = m.subtitlePickerSelectedTrackName
+    previousIndex = m.subtitleIndex
     m.subtitlePickerSelectedTrackName = option.trackName
     m.subtitlePickerSelectedSource = option.source
+    trackChanged = (previousSource <> option.source or previousTrackName <> option.trackName or previousIndex <> option.rawIndex)
+    if trackChanged then m.subtitleDelaySeconds = 0.0
     if option.source = "embedded"
         m.subtitleIndex = -1
         SelectSubtitleTrack(option.trackName)
@@ -2170,6 +2233,7 @@ sub onSubtitlePickerPreviewTrack()
         LoadSubtitleCues(option.trackName)
     end if
     UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
 end sub
 
 sub onSubtitlePickerCommitTrack()
@@ -2189,15 +2253,22 @@ sub onSubtitlePickerDisableSubtitles()
     CloseSubtitlePicker()
 end sub
 
+sub onSubtitlePickerDelayChanged()
+    if m.subtitlePicker = invalid then return
+    SetSubtitleDelay(m.subtitlePicker.delayChanged, false)
+end sub
+
 
 sub DisableSubtitlePickerSelection()
     m.subtitleIndex = -1
     m.subtitlePickerSelectedSource = "off"
     m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
     SetCaptionMode("off")
     ClearSubtitleTrack()
     LoadSubtitleCues("")
     UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
 end sub
 
 ' The content node currently driving the player, or invalid before StartPlayback.
@@ -2753,6 +2824,13 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
         return true
     else if key = "up" or key = "down"
+        videoState = m.video.state
+        if videoState = "playing" and SubtitleDelayAdjustable()
+            direction = 1
+            if key = "down" then direction = -1
+            AdjustSubtitleDelay(direction)
+            return true
+        end if
         PauseVideoForControls()
         if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowActions", 0)
         return true

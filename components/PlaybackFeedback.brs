@@ -3,6 +3,7 @@ sub init()
     m.group = m.top.FindNode("feedbackGroup")
     m.circle = m.top.FindNode("feedbackCircle")
     m.icon = m.top.FindNode("feedbackIcon")
+    m.label = m.top.FindNode("feedbackLabel")
     m.animation = m.top.FindNode("feedbackAnimation")
     m.opacityInterpolator = m.top.FindNode("feedbackOpacityInterpolator")
     m.scaleInterpolator = m.top.FindNode("feedbackScaleInterpolator")
@@ -29,19 +30,43 @@ sub init()
         m.icon.height = m.layout.iconSize
         m.icon.blendColor = Theme().textWhite
     end if
+    if m.label <> invalid
+        m.label.width = m.layout.diameter
+        m.label.height = m.layout.diameter
+        m.label.translation = [0, 0]
+        m.label.color = Theme().textWhite
+        m.label.visible = false
+    end if
     if m.animation <> invalid then m.animation.ObserveField("state", "onAnimationStateChanged")
 end sub
 
 sub Show(isPlaying as boolean)
     if m.group = invalid then return
+    if m.icon <> invalid
+        if isPlaying
+            m.icon.uri = m.layout.playIcon
+        else
+            m.icon.uri = m.layout.pauseIcon
+        end if
+        m.icon.visible = true
+    end if
+    if m.label <> invalid then m.label.visible = false
+    StartFeedbackAnimation()
+end sub
+
+sub ShowText(text as string)
+    if m.group = invalid then return
+    if m.label <> invalid
+        m.label.text = text
+        m.label.visible = true
+    end if
+    if m.icon <> invalid then m.icon.visible = false
+    StartFeedbackAnimation()
+end sub
+
+sub StartFeedbackAnimation()
     m.isAnimating = false
     if m.animation <> invalid then m.animation.control = "stop"
-
-    if isPlaying
-        m.icon.uri = m.layout.playIcon
-    else
-        m.icon.uri = m.layout.pauseIcon
-    end if
     m.group.visible = true
     m.group.opacity = 0.0
     m.group.scale = [m.layout.startScale, m.layout.startScale]

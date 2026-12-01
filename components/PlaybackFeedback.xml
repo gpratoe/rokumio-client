@@ -2,6 +2,7 @@
 <component name="PlaybackFeedback" extends="Group">
     <interface>
         <function name="Show" />
+        <function name="ShowText" />
     </interface>
 
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
@@ -12,6 +13,7 @@
         <Group id="feedbackGroup" visible="false">
             <Poster id="feedbackCircle" loadDisplayMode="scaleToFit" />
             <Poster id="feedbackIcon" loadDisplayMode="scaleToFit" />
+            <Label id="feedbackLabel" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" visible="false" />
         </Group>
         <Animation id="feedbackAnimation" duration="2.0" repeat="false" easeFunction="outQuad">
             <FloatFieldInterpolator id="feedbackOpacityInterpolator" fieldToInterp="feedbackGroup.opacity" key="[0.0, 0.25, 1.0]" keyValue="[0.0, 1.0, 0.0]" />

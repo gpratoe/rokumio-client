@@ -6,6 +6,19 @@ sub init()
     m.subtitlePanel = m.top.FindNode("subtitlePickerPanel")
     m.audioPanel = m.top.FindNode("audioPickerPanel")
     m.subtitleDivider = m.top.FindNode("subtitlePickerDivider")
+    m.syncDivider = m.top.FindNode("subtitleSyncDivider")
+    m.syncHeader = m.top.FindNode("subtitleSyncHeader")
+    m.syncGroup = m.top.FindNode("subtitleSyncGroup")
+    m.syncPlusBg = m.top.FindNode("subtitleSyncPlusBg")
+    m.syncPlusHighlight = m.top.FindNode("subtitleSyncPlusHighlight")
+    m.syncPlusPulse = m.top.FindNode("subtitleSyncPlusPulse")
+    m.syncPlus = m.top.FindNode("subtitleSyncPlus")
+    m.syncValue = m.top.FindNode("subtitleSyncValue")
+    m.syncMinusBg = m.top.FindNode("subtitleSyncMinusBg")
+    m.syncMinusHighlight = m.top.FindNode("subtitleSyncMinusHighlight")
+    m.syncMinusPulse = m.top.FindNode("subtitleSyncMinusPulse")
+    m.syncMinus = m.top.FindNode("subtitleSyncMinus")
+    m.syncHint = m.top.FindNode("subtitleSyncHint")
     m.trackFocusLineTop = m.top.FindNode("subtitleTrackFocusLineTop")
     m.trackFocusLineBottom = m.top.FindNode("subtitleTrackFocusLineBottom")
     m.languageLoopSeparator = m.top.FindNode("subtitleLanguageLoopSeparator")
@@ -34,7 +47,33 @@ sub init()
     if m.title <> invalid then m.title.color = t.textWhite
     if m.languageHeader <> invalid then m.languageHeader.color = t.playerTextMuted
     if m.trackHeader <> invalid then m.trackHeader.color = t.playerTextMuted
+    if m.syncHeader <> invalid then m.syncHeader.color = t.playerTextMuted
     if m.subtitleDivider <> invalid then m.subtitleDivider.color = t.borderSoft
+    if m.syncDivider <> invalid then m.syncDivider.color = t.borderSoft
+    if m.syncValue <> invalid then m.syncValue.color = t.textWhite
+    if m.syncHint <> invalid then m.syncHint.color = t.playerTextMuted
+    if m.syncPlus <> invalid then m.syncPlus.color = t.textWhite
+    if m.syncMinus <> invalid then m.syncMinus.color = t.textWhite
+    if m.syncPlusBg <> invalid
+        m.syncPlusBg.color = t.textWhite
+        m.syncPlusBg.opacity = 0.0
+        m.syncPlusBg.visible = false
+    end if
+    if m.syncMinusBg <> invalid
+        m.syncMinusBg.color = t.textWhite
+        m.syncMinusBg.opacity = 0.0
+        m.syncMinusBg.visible = false
+    end if
+    if m.syncPlusHighlight <> invalid
+        m.syncPlusHighlight.color = t.textWhite
+        m.syncPlusHighlight.opacity = 0.0
+        m.syncPlusHighlight.visible = false
+    end if
+    if m.syncMinusHighlight <> invalid
+        m.syncMinusHighlight.color = t.textWhite
+        m.syncMinusHighlight.opacity = 0.0
+        m.syncMinusHighlight.visible = false
+    end if
     if m.trackFocusLineTop <> invalid then m.trackFocusLineTop.color = t.textWhite
     if m.trackFocusLineBottom <> invalid then m.trackFocusLineBottom.color = t.textWhite
     if m.languageLoopRule <> invalid then m.languageLoopRule.color = t.playerTextMuted
@@ -50,6 +89,11 @@ sub init()
     m.controlEffect = CreatePickerEffect(m.layout.effects.controlRadius, t.borderSoft, 0)
     ApplyPickerEffect(m.subtitlePanel, m.panelEffect)
     ApplyPickerEffect(m.audioPanel, m.panelEffect)
+    syncCircleRadius = Int(m.layout.sync.buttonSize / 2)
+    ApplyPickerEffect(m.syncPlusBg, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
+    ApplyPickerEffect(m.syncPlusHighlight, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
+    ApplyPickerEffect(m.syncMinusBg, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
+    ApplyPickerEffect(m.syncMinusHighlight, CreatePickerEffect(syncCircleRadius, "0x00000000", 0))
     if m.audioHeader <> invalid then m.audioHeader.color = t.textWhite
     if m.audioEmpty <> invalid then m.audioEmpty.color = t.playerTextMuted
     if m.empty <> invalid then m.empty.color = t.playerTextMuted
@@ -124,10 +168,14 @@ sub init()
     m.selectedSource = "off"
     m.selectedSubtitleIndex = -1
     m.selectedAudioTrack = ""
+    m.subtitleDelaySeconds = 0.0
+    m.subtitleDelayEnabled = false
 
     m.top.ObserveField("open", "onOpenChanged")
     m.top.ObserveField("subtitleTracks", "onDataChanged")
     m.top.ObserveField("audioTracks", "onDataChanged")
+    m.top.ObserveField("subtitleDelaySeconds", "onDelayChanged")
+    m.top.ObserveField("subtitleDelayEnabled", "onDelayChanged")
     RefreshPickerTexts()
 end sub
 
@@ -279,6 +327,56 @@ sub ApplyPickerLayout()
         m.audioLoopRule.height = audioLoop.height
         m.audioLoopRule.opacity = audioLoop.opacity
     end if
+
+    if layout.syncDivider <> invalid then ApplyPickerNodeLayout(m.syncDivider, layout.syncDivider)
+    if layout.syncHeader <> invalid then ApplyPickerNodeLayout(m.syncHeader, layout.syncHeader)
+    syncLayout = layout.sync
+    if syncLayout <> invalid
+        if m.syncGroup <> invalid then m.syncGroup.translation = [syncLayout.x, syncLayout.y]
+        centerX = Int((syncLayout.width - syncLayout.buttonSize) / 2)
+        plusY = syncLayout.plusY - syncLayout.y
+        minusY = syncLayout.minusY - syncLayout.y
+        if m.syncPlusBg <> invalid
+            m.syncPlusBg.translation = [centerX, plusY]
+            m.syncPlusBg.width = syncLayout.buttonSize
+            m.syncPlusBg.height = syncLayout.buttonSize
+        end if
+        if m.syncPlusHighlight <> invalid
+            m.syncPlusHighlight.translation = [centerX, plusY]
+            m.syncPlusHighlight.width = syncLayout.buttonSize
+            m.syncPlusHighlight.height = syncLayout.buttonSize
+        end if
+        if m.syncPlus <> invalid
+            m.syncPlus.translation = [centerX, plusY - 3]
+            m.syncPlus.width = syncLayout.buttonSize
+            m.syncPlus.height = syncLayout.buttonSize
+        end if
+        if m.syncValue <> invalid
+            m.syncValue.translation = [0, syncLayout.valueY - syncLayout.y]
+            m.syncValue.width = syncLayout.width
+            m.syncValue.height = syncLayout.valueHeight
+        end if
+        if m.syncMinusBg <> invalid
+            m.syncMinusBg.translation = [centerX, minusY]
+            m.syncMinusBg.width = syncLayout.buttonSize
+            m.syncMinusBg.height = syncLayout.buttonSize
+        end if
+        if m.syncMinusHighlight <> invalid
+            m.syncMinusHighlight.translation = [centerX, minusY]
+            m.syncMinusHighlight.width = syncLayout.buttonSize
+            m.syncMinusHighlight.height = syncLayout.buttonSize
+        end if
+        if m.syncMinus <> invalid
+            m.syncMinus.translation = [centerX, minusY - 3]
+            m.syncMinus.width = syncLayout.buttonSize
+            m.syncMinus.height = syncLayout.buttonSize
+        end if
+        if m.syncHint <> invalid
+            m.syncHint.translation = [20, syncLayout.hintY - syncLayout.y]
+            m.syncHint.width = syncLayout.width - 40
+            m.syncHint.height = syncLayout.hintHeight
+        end if
+    end if
 end sub
 
 sub ApplyPickerNodeLayout(node as dynamic, rect as object)
@@ -332,6 +430,23 @@ sub onDataChanged()
     if m.isOpen then RefreshPicker()
 end sub
 
+sub onDelayChanged()
+    m.subtitleDelaySeconds = SubtitleDelayClamp(m.top.subtitleDelaySeconds)
+    m.subtitleDelayEnabled = (m.top.subtitleDelayEnabled = true)
+    if m.isOpen
+        if m.column = 3 and not CanFocusSync()
+            if m.trackOptions <> invalid and m.trackOptions.Count() > 0
+                m.column = 2
+            else
+                m.column = 0
+            end if
+            Render()
+        else
+            RenderSyncControls()
+        end if
+    end if
+end sub
+
 sub OpenPicker()
     RefreshPickerTexts()
     m.subtitleTracks = []
@@ -341,6 +456,8 @@ sub OpenPicker()
     m.selectedSource = m.top.selectedSubtitleSource
     m.selectedSubtitleIndex = m.top.selectedSubtitleIndex
     m.selectedAudioTrack = m.top.selectedAudioTrack
+    m.subtitleDelaySeconds = SubtitleDelayClamp(m.top.subtitleDelaySeconds)
+    m.subtitleDelayEnabled = (m.top.subtitleDelayEnabled = true)
     m.mode = m.top.mode
     if m.mode <> "audio" then m.mode = "subtitles"
 
@@ -746,6 +863,10 @@ sub Render()
         m.trackHeader.text = Lang("player", "subtitlePickerTracks")
         if m.column = 2 then m.trackHeader.color = t.textWhite else m.trackHeader.color = t.playerTextMuted
     end if
+    if m.syncHeader <> invalid
+        m.syncHeader.text = Lang("player", "subtitlePickerSync")
+        if m.column = 3 then m.syncHeader.color = t.textWhite else m.syncHeader.color = t.playerTextMuted
+    end if
     if m.audioHeader <> invalid then m.audioHeader.text = Lang("player", "subtitlePickerAudio")
     if m.empty <> invalid then m.empty.visible = false
     if m.embeddedSection <> invalid
@@ -978,6 +1099,61 @@ sub Render()
             slot.group.visible = false
         end if
     end for
+    RenderSyncControls()
+end sub
+
+sub RenderSyncControls()
+    if m.syncGroup = invalid then return
+    showSync = (m.mode = "subtitles")
+    m.syncGroup.visible = showSync
+    if m.syncDivider <> invalid then m.syncDivider.visible = showSync
+    if not showSync then return
+
+    t = Theme()
+    enabled = (m.subtitleDelayEnabled = true)
+    opacity = 1.0
+    if not enabled then opacity = m.layout.sync.disabledOpacity
+
+    if m.syncPlusBg <> invalid then m.syncPlusBg.visible = false
+    if m.syncPlusHighlight <> invalid
+        m.syncPlusHighlight.visible = enabled
+        m.syncPlusHighlight.color = t.textWhite
+    end if
+    if m.syncPlus <> invalid
+        m.syncPlus.opacity = opacity
+        m.syncPlus.color = t.textWhite
+    end if
+
+    if m.syncValue <> invalid
+        m.syncValue.text = SubtitleDelayFormat(m.subtitleDelaySeconds)
+        if enabled
+            m.syncValue.color = t.textWhite
+            m.syncValue.opacity = 1.0
+        else
+            m.syncValue.color = t.playerTextMuted
+            m.syncValue.opacity = opacity
+        end if
+    end if
+
+    if m.syncMinusBg <> invalid then m.syncMinusBg.visible = false
+    if m.syncMinusHighlight <> invalid
+        m.syncMinusHighlight.visible = enabled
+        m.syncMinusHighlight.color = t.textWhite
+    end if
+    if m.syncMinus <> invalid
+        m.syncMinus.opacity = opacity
+        m.syncMinus.color = t.textWhite
+    end if
+
+    if m.syncHint <> invalid
+        if enabled
+            m.syncHint.text = Lang("player", "subtitlePickerSyncHint")
+        else
+            m.syncHint.text = Lang("player", "subtitlePickerSyncUnavailable")
+        end if
+        m.syncHint.color = t.playerTextMuted
+        m.syncHint.opacity = opacity
+    end if
 end sub
 
 sub FocusListIndex(listIndex as integer)
@@ -995,6 +1171,53 @@ sub FocusListIndex(listIndex as integer)
     EnsureLanguageVisible()
     BuildTrackOptions()
     Render()
+end sub
+
+function CanFocusSync() as boolean
+    return m.subtitleDelayEnabled = true and m.mode = "subtitles"
+end function
+
+sub FocusSyncControls()
+    if not CanFocusSync() then return
+    m.column = 3
+    Render()
+end sub
+
+sub AdjustSyncDelay(direction as integer)
+    if not CanFocusSync() then return
+    m.subtitleDelaySeconds = SubtitleDelayStep(m.subtitleDelaySeconds, direction)
+    m.top.subtitleDelaySeconds = m.subtitleDelaySeconds
+    m.top.delayChanged = m.subtitleDelaySeconds
+    PulseSyncControl(direction)
+    RenderSyncControls()
+end sub
+
+sub PulseSyncControl(direction as integer)
+    highlight = invalid
+    animation = invalid
+    if direction > 0
+        highlight = m.syncPlusHighlight
+        animation = m.syncPlusPulse
+    else if direction < 0
+        highlight = m.syncMinusHighlight
+        animation = m.syncMinusPulse
+    end if
+    if highlight <> invalid
+        highlight.visible = true
+        highlight.opacity = 0.28
+    end if
+    if animation <> invalid
+        animation.control = "stop"
+        animation.control = "start"
+    end if
+end sub
+
+sub ResetSyncDelay()
+    if not CanFocusSync() then return
+    m.subtitleDelaySeconds = 0.0
+    m.top.subtitleDelaySeconds = 0.0
+    m.top.delayChanged = 0.0
+    RenderSyncControls()
 end sub
 
 sub FocusTrackOptions()
@@ -1100,14 +1323,24 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         ClosePicker(true)
         return true
     else if key = "up"
-        if m.column = 5 or m.column = 0 or m.column = 2 then MoveFocus(-1)
+        if m.column = 3
+            AdjustSyncDelay(1)
+        else if m.column = 5 or m.column = 0 or m.column = 2
+            MoveFocus(-1)
+        end if
         return true
     else if key = "down"
-        if m.column = 5 or m.column = 0 or m.column = 2 then MoveFocus(1)
+        if m.column = 3
+            AdjustSyncDelay(-1)
+        else if m.column = 5 or m.column = 0 or m.column = 2
+            MoveFocus(1)
+        end if
         return true
     else if key = "left"
         if m.column = 5
             return true
+        else if m.column = 3
+            FocusTrackOptions()
         else if m.column = 2
             FocusListIndex(m.languageListIndex)
         else if m.column = 0
@@ -1122,9 +1355,7 @@ function OnKeyEvent(key as string, press as boolean) as boolean
                 return true
             end if
         else if m.column = 2
-            ' Delay controls are omitted until adjustment exists; embedded
-            ' subtitles will not expose a delay pane.
-            return true
+            if CanFocusSync() then FocusSyncControls()
         end if
         return true
     else if key = "OK"
@@ -1136,6 +1367,8 @@ function OnKeyEvent(key as string, press as boolean) as boolean
             end if
         else if m.column = 2
             CommitCurrentTrack()
+        else if m.column = 3
+            ResetSyncDelay()
         else if m.column = 5
             CommitCurrentAudio()
         end if

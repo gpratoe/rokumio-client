@@ -51,6 +51,8 @@ async function writeCombinedScript() {
         'tests/playbackstore.test.brs',
         'tests/subtitlesstore.test.brs',
         'tests/subtitlecues.test.brs',
+        'source/util/SubtitleSync.bs',
+        'tests/subtitlesync.test.brs',
         'tests/netdiagverdict.test.brs',
         'tests/setuppage.test.brs',
         'tests/watchedcodec.fixtures.brs',
@@ -5927,6 +5929,17 @@ function checkCustomSubtitleRendererContract() {
         /\[subdbg\]/.test(player)) {
         err('custom subtitles must move to the top while the picker or controls overlay are open and return afterward');
     }
+    if (!/SubtitleDelayAdjustedPosition\(position, m\.subtitleDelaySeconds\)/.test(body('CueIndexAt')) ||
+        !/function SubtitleDelayAdjustable\(\) as boolean/.test(player) ||
+        !/sub AdjustSubtitleDelay\(direction as integer\)/.test(player) ||
+        !/ShowText",\s*SubtitleDelayFormat\(m\.subtitleDelaySeconds\)\)/.test(body('ShowSubtitleDelayFeedback')) ||
+        !/if videoState = "playing" and SubtitleDelayAdjustable\(\)[\s\S]*?AdjustSubtitleDelay\(direction\)/.test(body('OnKeyEvent'))) {
+        err('addon subtitle delay must adjust cue timing, show feedback, and respond to Up/Down while playing');
+    }
+    if (!/trackChanged = \(previousSource <> option\.source or previousTrackName <> option\.trackName or previousIndex <> option\.rawIndex\)[\s\S]*?if trackChanged then m\.subtitleDelaySeconds = 0\.0/.test(body('onSubtitlePickerPreviewTrack')) ||
+        !/m\.subtitleDelaySeconds = 0\.0/.test(body('DisableSubtitlePickerSelection'))) {
+        err('subtitle delay must reset when the subtitle track changes or subtitles are disabled');
+    }
     if (!/label\.font\.size\s*=\s*style\.fontSize/.test(styleBody) ||
         !/shadow\.font\.size\s*=\s*style\.fontSize/.test(styleBody)) {
         err('PlayerScreen.ApplyCaptionStyle does not resize the Label Font nodes — Label has no fontUri/fontSize fields, so text size would stay at the default');
@@ -6302,8 +6315,10 @@ function checkCustomSubtitleRendererContract() {
     if (/subtitleLanguageIndicator/.test(pickerXml + pickerBrs)) {
         err('selected language must not use the old vertical side indicator');
     }
-    if (/subtitleDelay|m\.column\s*=\s*3/.test(pickerXml + pickerBrs)) {
-        err('the visual-only delay pane must stay out of the picker until the feature works');
+    if (!/subtitleSyncHeader/.test(pickerXml) || !/subtitleSyncValue/.test(pickerXml) || !/subtitleSyncHint/.test(pickerXml) ||
+        !/subtitleDelaySeconds/.test(pickerXml) || !/subtitleDelayEnabled/.test(pickerXml) || !/delayChanged/.test(pickerXml) ||
+        !/CanFocusSync\(\)/.test(pickerBrs) || !/AdjustSyncDelay\(/.test(pickerBrs) || !/ResetSyncDelay\(\)/.test(pickerBrs)) {
+        err('subtitle picker must expose working sync controls for adjustable subtitle tracks');
     }
     if (!/m\.video\.enableUI\s*=\s*false/.test(body('OpenSubtitlePicker')) ||
         !/m\.video\.enableUI\s*=\s*m\.subtitlePickerPreviousEnableUi/.test(body('CloseSubtitlePicker'))) {
@@ -6329,7 +6344,7 @@ function checkCustomSubtitleRendererContract() {
         err('subtitle picker must stay monochrome with chip-like rounded card treatment');
     }
     const texts = JSON.parse(read('source/util/texts.json'));
-    for (const key of ['playbackReplay', 'buffering', 'subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks']) {
+    for (const key of ['playbackReplay', 'buffering', 'subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks', 'subtitlePickerSync', 'subtitlePickerSyncHint', 'subtitlePickerSyncUnavailable']) {
         if (!texts.en.player[key] || !texts.es.player[key]) {
             err(`texts.json is missing player.${key} in English or Spanish — the picker would paint a blank label`);
         }
