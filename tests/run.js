@@ -5917,8 +5917,15 @@ function checkCustomSubtitleRendererContract() {
         !/captionFont\.size\s*=\s*style\.fontSize/.test(styleBody)) {
         err('PlayerScreen.ApplyCaptionStyle does not push CaptionStyleDefaults into the shared Font node — XML values would stay authoritative');
     }
-    if (!/subtitleContentGroup\.translation\s*=\s*\[0, geometry\.yOffset\]/.test(styleBody)) {
-        err('PlayerScreen.ApplyCaptionStyle does not apply subtitleYOffset to the wrapper Group — rows could not be shifted together');
+    if (!/ApplySubtitleContentTranslation\(geometry\)/.test(styleBody) ||
+        !/SubtitleOverlayTopPositioned\(\)/.test(body('PaintSubtitleCue')) ||
+        !/m\.subtitlePickerOpen = true or \(m\.playbackControls <> invalid and m\.playbackControls\.active = true\)/.test(body('SubtitleOverlayTopPositioned')) ||
+        !/ApplySubtitleContentTranslation\(\)/.test(body('UpdateSubtitleOverlayPosition')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('OpenSubtitlePicker')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('CloseSubtitlePicker')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
+        /\[subdbg\]/.test(player)) {
+        err('custom subtitles must move to the top while the picker or controls overlay are open and return afterward');
     }
     if (!/label\.font\.size\s*=\s*style\.fontSize/.test(styleBody) ||
         !/shadow\.font\.size\s*=\s*style\.fontSize/.test(styleBody)) {
@@ -6343,9 +6350,10 @@ function checkCustomSubtitleRendererContract() {
     }
     if (!/m\.video\.suppressCaptions\s*=\s*true/.test(body('onPlaybackControlsActiveChanged')) ||
         !/m\.video\.suppressCaptions\s*=\s*m\.playbackControlsPreviousSuppressCaptions/.test(body('onPlaybackControlsActiveChanged')) ||
-        !/m\.playbackControls\.active/.test(body('RenderSubtitleAt')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
+        /HideCustomSubtitles\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
         player.indexOf('m.playbackControlsCaptionsSuppressed = false') > player.indexOf('InitPlaybackControls()')) {
-        err('subtitles must hide while controls are active and restore the prior native caption suppression state afterward');
+        err('native captions must stay suppressed while controls are active, custom subtitles must move to the top, and prior suppression state must restore afterward');
     }
     if (!/PlaybackFeedback\s+id="playbackFeedback"/.test(xml) ||
         !/feedbackAnimation/.test(feedbackXml) ||

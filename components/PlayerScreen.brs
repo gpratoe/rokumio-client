@@ -61,6 +61,7 @@ sub init()
     m.logoBack = m.top.FindNode("logoBack")
     m.logoFront = m.top.FindNode("logoFront")
     m.preVideoPulse = m.top.FindNode("preVideoPulse")
+    m.subtitlePickerOpen = false
     t = Theme()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
@@ -112,7 +113,6 @@ sub init()
 
     ' Subtitle picker is a child component; PlayerScreen orchestrates Video-side
     ' effects (enableUI, track selection, cue loading) from picker events.
-    m.subtitlePickerOpen = false
     m.subtitlePickerReturnButtonIndex = 1
     m.subtitlePickerPreviousEnableUi = true
     m.subtitlePickerUiSuppressed = false
@@ -1103,12 +1103,10 @@ sub UpdateCaptionFontForSubtitle()
         uri = ResolveCaptionFontUri(langKey)
         if uri = invalid or uri = "" then uri = CaptionDefaultFontUri()
         if uri <> m.activeCaptionFontUri
-            print "[subdbg] font change lang="; langKey; " uri="; uri; " old="; m.activeCaptionFontUri
             ApplyCaptionFont(uri)
             ApplyCaptionStyle()
         end if
     catch e
-        print "[subdbg] UpdateCaptionFontForSubtitle error"; e
     end try
 end sub
 
@@ -1221,7 +1219,6 @@ end sub
 sub ApplyCaptionStyle()
     style = m.captionStyle
     if style = invalid then return
-    print "[subdbg] ApplyCaptionStyle painting="; m.paintingSubtitle; " activeCue="; m.activeCueIndex; " font="; m.activeCaptionFontUri
 
     geometry = CaptionGeometry(style)
     stackHeight = geometry.maxLines * geometry.lineHeight + (geometry.maxLines - 1) * geometry.gap
@@ -1243,12 +1240,12 @@ sub ApplyCaptionStyle()
         end if
         m.captionFont.size = style.fontSize
     end if
-    if m.subtitleContentGroup <> invalid
-        m.subtitleContentGroup.translation = [0, geometry.yOffset]
-    end if
+    ApplySubtitleContentTranslation(geometry)
 
     if m.subtitleWindow <> invalid
-        m.subtitleWindow.translation = [geometry.left, geometry.bottomY - stackHeight - geometry.gap]
+        windowY = geometry.bottomY - stackHeight - geometry.gap
+        if SubtitleOverlayTopPositioned() then windowY = geometry.pickerTopY - geometry.gap
+        m.subtitleWindow.translation = [geometry.left, windowY]
         m.subtitleWindow.width = geometry.maxWidth
         m.subtitleWindow.height = stackHeight + geometry.gap * 2
         m.subtitleWindow.color = style.windowColor
@@ -1291,10 +1288,27 @@ sub ApplyCaptionStyle()
     if m.paintingSubtitle <> true
         m.activeCueIndex = -1
         if m.subtitleCues <> invalid and m.subtitleCues.Count() > 0 and not NativeCaptionsOn()
-            print "[subdbg] ApplyCaptionStyle -> repaint"
             RenderSubtitleAt(CurrentVideoPosition())
         end if
     end if
+end sub
+
+sub ApplySubtitleContentTranslation(geometry = invalid as dynamic)
+    if m.subtitleContentGroup = invalid then return
+    style = m.captionStyle
+    if style = invalid then style = CaptionStyleDefaults()
+    if geometry = invalid then geometry = CaptionGeometry(style)
+    m.subtitleContentGroup.translation = [0, geometry.yOffset]
+end sub
+
+function SubtitleOverlayTopPositioned() as boolean
+    return m.subtitlePickerOpen = true or (m.playbackControls <> invalid and m.playbackControls.active = true)
+end function
+
+sub UpdateSubtitleOverlayPosition()
+    ApplySubtitleContentTranslation()
+    m.activeCueIndex = -1
+    RenderSubtitleAt(CurrentVideoPosition())
 end sub
 
 ' Fetch the selected track's cue file. The provider drain only returns track
@@ -1481,10 +1495,6 @@ end function
 
 sub RenderSubtitleAt(position as dynamic)
     if m.subtitleOverlay = invalid then return
-    if m.playbackControls <> invalid and m.playbackControls.active
-        HideCustomSubtitles()
-        return
-    end if
     if NativeCaptionsOn()
         HideCustomSubtitles()
         return
@@ -1502,7 +1512,6 @@ sub RenderSubtitleAt(position as dynamic)
     if index = m.activeCueIndex and m.customCaptionActive then return
 
     m.activeCueIndex = index
-    print "[subdbg] RenderSubtitleAt pos="; position; " index="; index
     PaintSubtitleCue(m.subtitleCues[index])
 end sub
 
@@ -1565,7 +1574,11 @@ sub PaintSubtitleCue(cue as object)
             boxX = Int((geometry.maxWidth - boxWidth) / 2)
             ' Rows are anchored to the bottom and stack upwards with no gap,
             ' like the native renderer: adjacent background plates touch.
-            rowY = geometry.bottomY - (lineCount - i + 1) * geometry.lineHeight - (lineCount - i) * geometry.gap
+            if SubtitleOverlayTopPositioned()
+                rowY = geometry.pickerTopY + (i - 1) * (geometry.lineHeight + geometry.gap)
+            else
+                rowY = geometry.bottomY - (lineCount - i + 1) * geometry.lineHeight - (lineCount - i) * geometry.gap
+            end if
             if group <> invalid then group.translation = [geometry.left, rowY]
 
             ' Label, shadow and background share one box and one translation.
@@ -1591,7 +1604,6 @@ sub PaintSubtitleCue(cue as object)
                 shadow.translation = [boxX + shadowOffsetX, shadowOffsetY]
                 shadow.visible = shadowsEnabled
             end if
-            print "[subdbg] paint cue="; m.activeCueIndex; " line="; i; "/" ; lineCount; " rowY="; rowY; " boxX="; boxX; " shadow=["; (boxX + shadowOffsetX); ","; shadowOffsetY; "]"
         else
             if label <> invalid
                 label.text = ""
@@ -1608,7 +1620,6 @@ sub PaintSubtitleCue(cue as object)
         m.subtitleOverlay.visible = true
         m.customCaptionActive = true
     catch e
-        print "[subdbg] PaintSubtitleCue error"; e
     end try
     m.paintingSubtitle = false
 end sub
@@ -1710,30 +1721,28 @@ sub onPlaybackControlsActiveChanged()
     if m.playbackControls = invalid then return
     controlsVisible = (m.playbackControls.active = true)
     if controlsVisible
-        if m.playbackControlsCaptionsSuppressed = true then return
-        m.playbackControlsCaptionsSuppressed = true
-        if m.video <> invalid and m.video.HasField("suppressCaptions")
-            previousValue = m.video.suppressCaptions
-            if previousValue <> invalid then m.playbackControlsPreviousSuppressCaptions = previousValue
-            m.video.suppressCaptions = true
-            m.playbackControlsVideoCaptionsSuppressed = true
+        if m.playbackControlsCaptionsSuppressed <> true
+            m.playbackControlsCaptionsSuppressed = true
+            if m.video <> invalid and m.video.HasField("suppressCaptions")
+                previousValue = m.video.suppressCaptions
+                if previousValue <> invalid then m.playbackControlsPreviousSuppressCaptions = previousValue
+                m.video.suppressCaptions = true
+                m.playbackControlsVideoCaptionsSuppressed = true
+            end if
         end if
-        HideCustomSubtitles()
+        UpdateSubtitleOverlayPosition()
         return
     end if
 
-    if m.playbackControlsCaptionsSuppressed <> true then return
-    m.playbackControlsCaptionsSuppressed = false
-    if m.playbackControlsVideoCaptionsSuppressed = true and m.video <> invalid and m.video.HasField("suppressCaptions")
-        m.video.suppressCaptions = m.playbackControlsPreviousSuppressCaptions
+    if m.playbackControlsCaptionsSuppressed = true
+        m.playbackControlsCaptionsSuppressed = false
+        if m.playbackControlsVideoCaptionsSuppressed = true and m.video <> invalid and m.video.HasField("suppressCaptions")
+            m.video.suppressCaptions = m.playbackControlsPreviousSuppressCaptions
+        end if
+        m.playbackControlsVideoCaptionsSuppressed = false
+        m.playbackControlsPreviousSuppressCaptions = false
     end if
-    m.playbackControlsVideoCaptionsSuppressed = false
-    m.playbackControlsPreviousSuppressCaptions = false
-    if NativeCaptionsOn()
-        HideCustomSubtitles()
-    else
-        RenderSubtitleAt(CurrentVideoPosition())
-    end if
+    UpdateSubtitleOverlayPosition()
 end sub
 
 ' The action-row visuals are app-owned. Keep Roku's custom native action row
@@ -2101,6 +2110,7 @@ sub OpenSubtitlePicker(entryButton = 1 as integer)
     end if
 
     m.subtitlePickerOpen = true
+    UpdateSubtitleOverlayPosition()
     if m.video.HasField("enableUI")
         m.subtitlePickerPreviousEnableUi = m.video.enableUI
         m.video.enableUI = false
@@ -2124,6 +2134,7 @@ end sub
 sub CloseSubtitlePicker()
     wasOpen = m.subtitlePickerOpen
     m.subtitlePickerOpen = false
+    UpdateSubtitleOverlayPosition()
     if m.subtitlePicker <> invalid then m.subtitlePicker.open = false
     if m.video = invalid then return
     if m.subtitlePickerUiSuppressed and m.video.HasField("enableUI")

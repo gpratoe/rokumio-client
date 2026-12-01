@@ -32,8 +32,10 @@ function CaptionStyleDefaults() as object
         shadowOffsetY: 2
 
         ' Layout. subtitleYOffset shifts the whole caption group; positive is
-        ' lower on screen, negative is higher.
+        ' lower on screen, negative is higher. Picker captions align to the same
+        ' 48px top inset that the normal caption block keeps from the bottom.
         subtitleYOffset: 0
+        subtitlePickerTopMargin: 48
         maxLines: 3
 
         ' Runtime measurement state, filled in by PlayerScreen.
@@ -50,9 +52,11 @@ end function
 function CaptionGeometry(style as object) as object
     fontSize = 48
     yOffset = 0
+    pickerTopY = 48
     if style <> invalid
         if style.fontSize <> invalid then fontSize = style.fontSize
         if style.subtitleYOffset <> invalid then yOffset = style.subtitleYOffset
+        if style.subtitlePickerTopMargin <> invalid then pickerTopY = style.subtitlePickerTopMargin
     end if
 
     ' Rows touch so an enabled background plate reads as one block. The
@@ -72,6 +76,7 @@ function CaptionGeometry(style as object) as object
     return {
         fontSize: fontSize
         yOffset: yOffset
+        pickerTopY: pickerTopY
         lineHeight: lineHeight
         gap: gap
         left: 80
