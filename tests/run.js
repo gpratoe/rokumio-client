@@ -6126,6 +6126,13 @@ function checkCustomSubtitleRendererContract() {
         !/m\.mode = "progress"[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('HandleTransportKey'))) {
         err('OK and Play/Pause must focus progress and commit a staged seek through the same return path');
     }
+    if (!/resumeAutoHideSeconds:\s*2\.0/.test(controlsLayout) ||
+        !/if m\.top\.videoPlaying[\s\S]*?CommitSeekAndReturn\(\)[\s\S]*?ResumeWithControls\(\)/.test(controlsBody('OnKeyEvent')) ||
+        !/request = "resumeWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "playWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
+        !/m\.controlsFadeOut\.control\s*=\s*"start"/.test(controlsBody('onResumeAutoHideTimerFire'))) {
+        err('resuming from a paused controls overlay should leave it visible briefly, then fade it away');
+    }
     if (!/if key = "back"[\s\S]*?m\.top\.request = "dismiss"/.test(controlsBody('OnKeyEvent')) ||
         !/request = "dismiss"[\s\S]*?m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest')) ||
         !/videoState = "playing"[\s\S]*?m\.video\.control = "pause"/.test(body('OnKeyEvent'))) {

@@ -11,6 +11,7 @@
         <field id="subtitlesAvailable" type="boolean" value="false" />
         <field id="audioAvailable" type="boolean" value="false" />
         <field id="seekAvailable" type="boolean" value="false" />
+        <field id="videoPlaying" type="boolean" value="false" />
         <field id="request" type="string" value="" alwaysNotify="true" />
         <field id="seekRequest" type="float" value="0" alwaysNotify="true" />
         <function name="ShowActions" />
@@ -21,6 +22,8 @@
         <function name="CurrentMode" />
         <function name="BeginTrickPlay" />
         <function name="StopTrickPlayHold" />
+        <function name="StartResumeAutoHide" />
+        <function name="CancelResumeAutoHide" />
     </interface>
 
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
@@ -29,25 +32,31 @@
     <script type="text/brightscript" uri="pkg:/components/PlaybackControls.brs" />
 
     <children>
-        <Poster id="controlsScrim" loadDisplayMode="scaleToFill" />
-        <Poster id="mediaLogo" loadWidth="560" loadHeight="360" loadDisplayMode="scaleToFit" visible="false" />
-        <PlaybackActionButton id="replayButton" />
-        <PlaybackActionButton id="subtitlesButton" />
-        <PlaybackActionButton id="audioButton" />
-        <PlaybackProgressBar id="progressBar" />
-        <Group id="trickPlayPill" visible="false">
-            <Poster id="trickPlayPillBg" uri="pkg:/images/player_trickplay_pill.png" loadDisplayMode="scaleToFill" />
-            <Poster id="trickPlayIcon" loadDisplayMode="scaleToFit" />
-            <Label id="trickPlaySpeed" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" />
+        <Group id="playbackControlsVisuals">
+            <Poster id="controlsScrim" loadDisplayMode="scaleToFill" />
+            <Poster id="mediaLogo" loadWidth="560" loadHeight="360" loadDisplayMode="scaleToFit" visible="false" />
+            <PlaybackActionButton id="replayButton" />
+            <PlaybackActionButton id="subtitlesButton" />
+            <PlaybackActionButton id="audioButton" />
+            <PlaybackProgressBar id="progressBar" />
+            <Group id="trickPlayPill" visible="false">
+                <Poster id="trickPlayPillBg" uri="pkg:/images/player_trickplay_pill.png" loadDisplayMode="scaleToFill" />
+                <Poster id="trickPlayIcon" loadDisplayMode="scaleToFit" />
+                <Label id="trickPlaySpeed" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" />
+            </Group>
         </Group>
         <Timer id="seekRepeatTimer" duration="0.25" repeat="true" />
         <Timer id="trickPlayTimer" duration="0.5" repeat="true" />
+        <Timer id="resumeAutoHideTimer" duration="2.0" repeat="false" />
 
         <Animation id="logoFadeIn" duration="0.22" repeat="false" easeFunction="inOutQuad">
             <FloatFieldInterpolator id="logoFadeInInterpolator" fieldToInterp="mediaLogo.opacity" key="[0.0, 1.0]" keyValue="[0.0, 1.0]" />
         </Animation>
         <Animation id="logoFadeOut" duration="0.18" repeat="false" easeFunction="inOutQuad">
             <FloatFieldInterpolator id="logoFadeOutInterpolator" fieldToInterp="mediaLogo.opacity" key="[0.0, 1.0]" keyValue="[1.0, 0.0]" />
+        </Animation>
+        <Animation id="controlsFadeOut" duration="0.3" repeat="false" easeFunction="inOutQuad">
+            <FloatFieldInterpolator id="controlsFadeOutInterpolator" fieldToInterp="playbackControlsVisuals.opacity" key="[0.0, 1.0]" keyValue="[1.0, 0.0]" />
         </Animation>
     </children>
 </component>

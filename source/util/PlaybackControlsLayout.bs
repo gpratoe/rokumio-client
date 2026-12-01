@@ -3,6 +3,8 @@
 function PlaybackControlsLayout() as object
     return {
         screen: { width: 1920, height: 1080 }
+        resumeAutoHideSeconds: 2.0
+        controlsFadeSeconds: 0.3
         scrim: { x: 0, y: 560, width: 1920, height: 520, uri: "pkg:/images/player_controls_scrim.png" }
         ' x is the desired visible-image edge; PlaybackControls compensates for
         ' Poster scaleToFit letterboxing using the loaded bitmap dimensions.

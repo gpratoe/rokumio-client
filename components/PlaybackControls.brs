@@ -11,8 +11,12 @@ sub init()
     m.subtitlesButton = m.top.FindNode("subtitlesButton")
     m.audioButton = m.top.FindNode("audioButton")
     m.progressBar = m.top.FindNode("progressBar")
+    m.visuals = m.top.FindNode("playbackControlsVisuals")
     m.seekRepeatTimer = m.top.FindNode("seekRepeatTimer")
     m.trickPlayTimer = m.top.FindNode("trickPlayTimer")
+    m.resumeAutoHideTimer = m.top.FindNode("resumeAutoHideTimer")
+    m.controlsFadeOut = m.top.FindNode("controlsFadeOut")
+    m.controlsFadeOutInterpolator = m.top.FindNode("controlsFadeOutInterpolator")
     m.trickPlayPill = m.top.FindNode("trickPlayPill")
     m.trickPlayPillBg = m.top.FindNode("trickPlayPillBg")
     m.trickPlayIcon = m.top.FindNode("trickPlayIcon")
@@ -27,6 +31,8 @@ sub init()
     m.trickPlayKeyHeld = false
     m.trickPlayStartPosition = 0
     m.trickPlayFractionalSeconds = 0.0
+    m.resumeAutoHidePending = false
+    m.autoHideFading = false
     m.logoIsShown = false
     if m.logo <> invalid
         m.logo.visible = false
@@ -46,6 +52,8 @@ sub init()
     m.top.ObserveField("seekAvailable", "Render")
     if m.seekRepeatTimer <> invalid then m.seekRepeatTimer.ObserveField("fire", "onSeekRepeatFire")
     if m.trickPlayTimer <> invalid then m.trickPlayTimer.ObserveField("fire", "onTrickPlayTimerFire")
+    if m.resumeAutoHideTimer <> invalid then m.resumeAutoHideTimer.ObserveField("fire", "onResumeAutoHideTimerFire")
+    if m.controlsFadeOut <> invalid then m.controlsFadeOut.ObserveField("state", "onControlsFadeOutStateChanged")
     if m.logo <> invalid then m.logo.ObserveField("loadStatus", "onLogoLoadStatus")
     ApplyLayout()
     Render()
@@ -66,6 +74,7 @@ sub ApplyLayout()
     end if
     if m.logoFadeIn <> invalid then m.logoFadeIn.duration = layout.actions.logoFadeSeconds
     if m.logoFadeOut <> invalid then m.logoFadeOut.duration = layout.actions.logoFadeSeconds
+    if m.controlsFadeOut <> invalid then m.controlsFadeOut.duration = layout.controlsFadeSeconds
 
     actions = layout.actions
     startX = actions.x
@@ -105,8 +114,10 @@ sub ApplyLayout()
 end sub
 
 sub ShowActions(actionIndex = 0 as integer)
+    CancelResumeAutoHide()
     StopSeekRepeat()
     ClearTrickPlay()
+    if m.visuals <> invalid then m.visuals.opacity = 1.0
     m.actionIndex = PlaybackControlsNextAction(actionIndex, 0, m.layout.actions.count)
     if m.actionIndex < 0 then m.actionIndex = 0
     m.mode = "actions"
@@ -118,8 +129,10 @@ sub ShowActions(actionIndex = 0 as integer)
 end sub
 
 sub ShowProgress()
+    CancelResumeAutoHide()
     StopSeekRepeat()
     ClearTrickPlay()
+    if m.visuals <> invalid then m.visuals.opacity = 1.0
     m.mode = "progress"
     m.displayPosition = m.top.position
     m.seekPending = false
@@ -129,6 +142,7 @@ sub ShowProgress()
 end sub
 
 sub HideControls()
+    CancelResumeAutoHide()
     StopSeekRepeat()
     ClearTrickPlay()
     m.mode = "hidden"
@@ -137,6 +151,48 @@ sub HideControls()
     m.top.active = false
     Render()
     m.top.SetFocus(false)
+end sub
+
+sub StartResumeAutoHide()
+    CancelResumeAutoHide()
+    m.resumeAutoHidePending = true
+    if m.visuals <> invalid then m.visuals.opacity = 1.0
+    if m.resumeAutoHideTimer <> invalid
+        m.resumeAutoHideTimer.duration = m.layout.resumeAutoHideSeconds
+        m.resumeAutoHideTimer.control = "start"
+    end if
+end sub
+
+sub CancelResumeAutoHide()
+    m.resumeAutoHidePending = false
+    m.autoHideFading = false
+    if m.resumeAutoHideTimer <> invalid then m.resumeAutoHideTimer.control = "stop"
+    if m.controlsFadeOut <> invalid then m.controlsFadeOut.control = "stop"
+    if m.visuals <> invalid then m.visuals.opacity = 1.0
+end sub
+
+sub onResumeAutoHideTimerFire()
+    if not m.resumeAutoHidePending or m.top.active <> true or m.visuals = invalid then return
+    m.autoHideFading = true
+    if m.controlsFadeOutInterpolator <> invalid then m.controlsFadeOutInterpolator.keyValue = [m.visuals.opacity, 0.0]
+    if m.controlsFadeOut <> invalid
+        m.controlsFadeOut.control = "stop"
+        m.controlsFadeOut.control = "start"
+    else
+        FinishResumeAutoHide()
+    end if
+end sub
+
+sub onControlsFadeOutStateChanged()
+    if not m.autoHideFading or m.controlsFadeOut = invalid then return
+    if m.controlsFadeOut.state = "stopped" then FinishResumeAutoHide()
+end sub
+
+sub FinishResumeAutoHide()
+    m.resumeAutoHidePending = false
+    m.autoHideFading = false
+    HideControls()
+    m.top.request = "controlsTimeout"
 end sub
 
 sub onPositionChanged()
@@ -156,6 +212,7 @@ sub Render()
     if not active
         if m.progressBar <> invalid then m.progressBar.focused = false
         if m.trickPlayPill <> invalid then m.trickPlayPill.visible = false
+        if m.visuals <> invalid then m.visuals.opacity = 1.0
         if m.logoFadeIn <> invalid then m.logoFadeIn.control = "stop"
         if m.logoFadeOut <> invalid then m.logoFadeOut.control = "stop"
         if m.logo <> invalid
@@ -287,6 +344,7 @@ sub SeekBy(delta as integer)
 end sub
 
 sub CommitSeekAndReturn()
+    CancelResumeAutoHide()
     StopSeekRepeat()
     ClearTrickPlay()
     if m.seekPending
@@ -302,13 +360,28 @@ end sub
 
 sub HandleTransportKey(key as string)
     if m.mode = "progress"
-        CommitSeekAndReturn()
+        if m.top.videoPlaying
+            CommitSeekAndReturn()
+        else
+            ResumeWithControls()
+        end if
     else if m.mode = "actions"
         m.mode = "progress"
         if not m.seekPending then m.displayPosition = m.top.position
         Render()
     else
         ShowProgress()
+    end if
+end sub
+
+sub ResumeWithControls()
+    if m.mode <> "progress" then m.mode = "progress"
+    if m.seekPending
+        m.top.seekRequest = m.displayPosition
+        m.seekPending = false
+        m.top.request = "playWithControls"
+    else
+        m.top.request = "resumeWithControls"
     end if
 end sub
 
@@ -322,6 +395,7 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         if key = "rewind" or key = "fastforward" then StopTrickPlayHold()
         return false
     end if
+    CancelResumeAutoHide()
     if key = "back"
         HideControls()
         m.top.request = "dismiss"
@@ -376,7 +450,11 @@ function OnKeyEvent(key as string, press as boolean) as boolean
             Render()
             return true
         else if key = "OK"
-            CommitSeekAndReturn()
+            if m.top.videoPlaying
+                CommitSeekAndReturn()
+            else
+                ResumeWithControls()
+            end if
             return true
         end if
         return true

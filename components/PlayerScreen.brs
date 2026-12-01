@@ -1385,6 +1385,8 @@ sub UpdatePlaybackControlsData()
         if m.video.HasField("duration") and m.video.duration <> invalid then duration = m.video.duration
         m.playbackControls.position = position
         m.playbackControls.duration = duration
+        videoState = m.video.state
+        m.playbackControls.videoPlaying = (videoState = "playing")
         seekAvailable = m.video.HasField("seek") and duration > 0
         m.playbackControls.seekAvailable = seekAvailable
     end if
@@ -1773,12 +1775,33 @@ sub onPlaybackControlsRequest()
                 ShowPlaybackFeedback(true)
             end if
         end if
+    else if request = "resumeWithControls"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        m.playbackControls.callFunc("StartResumeAutoHide")
+    else if request = "playWithControls"
+        seekApplied = SeekVideoTo(m.playbackControls.seekRequest)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        m.playbackControls.callFunc("StartResumeAutoHide")
     else if request = "trickPlay"
         if m.video <> invalid
             videoState = m.video.state
             if videoState = "playing" then m.video.control = "pause"
         end if
     else if request = "dismiss"
+        if m.top <> invalid then m.top.SetFocus(true)
+    else if request = "controlsTimeout"
         if m.top <> invalid then m.top.SetFocus(true)
     else if request = "subtitles"
         OpenSubtitlePicker(1)
@@ -2493,6 +2516,7 @@ sub onVideoStateChanged()
     if m.video = invalid then return
     state = m.video.state
     if state = invalid then return
+    if m.playbackControls <> invalid then m.playbackControls.videoPlaying = (state = "playing")
     ' A picker left over from a paused play must not outlive that play. Closing
     ' it here prevents a focused invisible Group from leaking into the next play.
     if state = "error" or state = "finished" or state = "stopped" then CloseSubtitlePicker()
@@ -2674,14 +2698,18 @@ function OnKeyEvent(key as string, press as boolean) as boolean
                 m.playbackControls.callFunc("ShowProgress")
             end if
         else if videoState = "paused"
-            if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
-                m.playbackControls.callFunc("HandleTransportKey", key)
+            if m.playbackControls <> invalid and m.playbackControls.active
+                if m.playbackControls.callFunc("CurrentMode") = "progress"
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                else
+                    m.video.control = "resume"
+                    ShowPlaybackFeedback(true)
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                    m.playbackControls.callFunc("StartResumeAutoHide")
+                end if
             else
                 m.video.control = "resume"
                 ShowPlaybackFeedback(true)
-                if m.playbackControls <> invalid and m.playbackControls.active
-                    m.playbackControls.callFunc("HandleTransportKey", key)
-                end if
             end if
         end if
         return true
