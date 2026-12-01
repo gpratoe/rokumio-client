@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="PlaybackFeedback" extends="Group">
+    <interface>
+        <function name="Show" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/PlaybackFeedbackLayout.bs" />
+    <script type="text/brightscript" uri="pkg:/components/PlaybackFeedback.brs" />
+
+    <children>
+        <Group id="feedbackGroup" visible="false">
+            <Poster id="feedbackCircle" loadDisplayMode="scaleToFit" />
+            <Poster id="feedbackIcon" loadDisplayMode="scaleToFit" />
+        </Group>
+        <Animation id="feedbackAnimation" duration="2.0" repeat="false" easeFunction="outQuad">
+            <FloatFieldInterpolator id="feedbackOpacityInterpolator" fieldToInterp="feedbackGroup.opacity" key="[0.0, 0.25, 1.0]" keyValue="[0.0, 1.0, 0.0]" />
+            <Vector2DFieldInterpolator id="feedbackScaleInterpolator" fieldToInterp="feedbackGroup.scale" key="[0.0, 0.25, 1.0]" keyValue="[[0.88, 0.88], [1.0, 1.0], [1.12, 1.12]]" />
+        </Animation>
+    </children>
+</component>

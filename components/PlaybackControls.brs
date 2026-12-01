@@ -322,7 +322,12 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         if key = "rewind" or key = "fastforward" then StopTrickPlayHold()
         return false
     end if
-    if key = "back" or key = "options" or key = "play" or key = "pause" then return false
+    if key = "back"
+        HideControls()
+        m.top.request = "dismiss"
+        return true
+    end if
+    if key = "options" or key = "play" or key = "pause" then return false
     if key = "rewind"
         BeginTrickPlay(-1)
         return true

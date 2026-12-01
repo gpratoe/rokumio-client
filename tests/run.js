@@ -5829,6 +5829,8 @@ function checkCustomSubtitleRendererContract() {
     const controlsXml = read('components/PlaybackControls.xml');
     const controlsBrs = code(read('components/PlaybackControls.brs'));
     const controlsLayout = code(read('source/util/PlaybackControlsLayout.bs'));
+    const feedbackXml = read('components/PlaybackFeedback.xml');
+    const feedbackBrs = code(read('components/PlaybackFeedback.brs'));
     const actionButtonXml = read('components/PlaybackActionButton.xml');
     const actionButtonBrs = code(read('components/PlaybackActionButton.brs'));
     const progressBarXml = read('components/PlaybackProgressBar.xml');
@@ -6082,7 +6084,8 @@ function checkCustomSubtitleRendererContract() {
         !/PlaybackControlsNextAction\(m\.actionIndex, -1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
         !/PlaybackControlsNextAction\(m\.actionIndex, 1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
         !/SeekBy\(-1\)/.test(controlsBody('OnKeyEvent')) || !/SeekBy\(1\)/.test(controlsBody('OnKeyEvent')) ||
-        !/m\.top\.request = "video"/.test(controlsBody('OnKeyEvent'))) {
+        !/m\.top\.request = "video"/.test(controlsBody('OnKeyEvent')) ||
+        !/if key = "back"[\s\S]*?HideControls\(\)[\s\S]*?m\.top\.request = "video"/.test(controlsBody('OnKeyEvent'))) {
         err('custom controls key routing must wrap actions, move between sections, seek, and return to video');
     }
     if (!/request = "replay"[\s\S]*?SeekVideoTo\(0\)/.test(body('onPlaybackControlsRequest')) ||
@@ -6118,9 +6121,15 @@ function checkCustomSubtitleRendererContract() {
         err('Rewind/Fast Forward must preview continuously from x1 through x3 and pause during preview');
     }
     if (!/if key = "OK"[\s\S]*?callFunc\("ShowProgress"\)/.test(body('OnKeyEvent')) ||
+        !/if key = "pause"[\s\S]*?m\.video\.control = "pause"[\s\S]*?callFunc\("CurrentMode"\) = "actions"[\s\S]*?HandleTransportKey/.test(body('OnKeyEvent')) ||
         !/callFunc\("HandleTransportKey", key\)/.test(body('OnKeyEvent')) ||
         !/m\.mode = "progress"[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('HandleTransportKey'))) {
         err('OK and Play/Pause must focus progress and commit a staged seek through the same return path');
+    }
+    if (!/if key = "back"[\s\S]*?m\.top\.request = "dismiss"/.test(controlsBody('OnKeyEvent')) ||
+        !/request = "dismiss"[\s\S]*?m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest')) ||
+        !/videoState = "playing"[\s\S]*?m\.video\.control = "pause"/.test(body('OnKeyEvent'))) {
+        err('Back should dismiss controls without resuming, and Play/Pause should toggle the Video state');
     }
     if (!/PlaybackControlsProgressFraction\(position, duration\)/.test(progressBarBrs) ||
         !/PlaybackControlsFormatTime\(position\)/.test(progressBarBrs) ||
@@ -6330,6 +6339,13 @@ function checkCustomSubtitleRendererContract() {
         !/m\.playbackControls\.active/.test(body('RenderSubtitleAt')) ||
         player.indexOf('m.playbackControlsCaptionsSuppressed = false') > player.indexOf('InitPlaybackControls()')) {
         err('subtitles must hide while controls are active and restore the prior native caption suppression state afterward');
+    }
+    if (!/PlaybackFeedback\s+id="playbackFeedback"/.test(xml) ||
+        !/feedbackAnimation/.test(feedbackXml) ||
+        !/feedbackOpacityInterpolator/.test(feedbackXml) || !/feedbackScaleInterpolator/.test(feedbackXml) ||
+        !/m\.video\.control = "pause"[\s\S]*?ShowPlaybackFeedback\(false\)/.test(body('OnKeyEvent')) ||
+        !/request = "dismiss"[\s\S]*?m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest'))) {
+        err('play/pause feedback must animate centrally and returning to paused video must not auto-resume');
     }
     if (!/m\.video\.enableUI\s*=\s*false/.test(body('CustomizeVideoNode')) ||
         !/m\.video\.playbackActionButtons\s*=\s*\[\]/.test(body('ConfigurePlaybackControls'))) {

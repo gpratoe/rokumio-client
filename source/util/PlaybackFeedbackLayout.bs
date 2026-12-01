@@ -1,0 +1,16 @@
+' Geometry and timing for the transient centered play/pause feedback.
+function PlaybackFeedbackLayout() as object
+    return {
+        screen: { width: 1920, height: 1080 }
+        diameter: 132
+        iconSize: 50
+        circleOpacity: 0.58
+        animationSeconds: 2.0
+        fadePeak: 0.25
+        startScale: 0.88
+        endScale: 1.12
+        circleImage: "pkg:/images/player_action_circle.png"
+        playIcon: "pkg:/images/play.png"
+        pauseIcon: "pkg:/images/pause.png"
+    }
+end function

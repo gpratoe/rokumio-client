@@ -117,6 +117,7 @@
             </Group>
         </Group>
 
+        <PlaybackFeedback id="playbackFeedback" />
         <SubtitlePicker id="subtitlePicker" />
 
         <Label

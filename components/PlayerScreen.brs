@@ -55,6 +55,7 @@
 sub init()
     m.video = m.top.FindNode("video")
     m.playbackControls = m.top.FindNode("playbackControls")
+    m.playbackFeedback = m.top.FindNode("playbackFeedback")
     m.status = m.top.FindNode("playerStatus")
     m.bufferingGroup = m.top.FindNode("bufferingGroup")
     m.logoBack = m.top.FindNode("logoBack")
@@ -1756,7 +1757,10 @@ sub onPlaybackControlsRequest()
         seekApplied = SeekVideoTo(0)
         if seekApplied and m.video <> invalid
             videoState = m.video.state
-            if videoState = "paused" then m.video.control = "resume"
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
         end if
         m.top.SetFocus(true)
     else if request = "commitSeek"
@@ -1764,13 +1768,18 @@ sub onPlaybackControlsRequest()
         m.top.SetFocus(true)
         if seekApplied and m.video <> invalid
             videoState = m.video.state
-            if videoState = "paused" then m.video.control = "resume"
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
         end if
     else if request = "trickPlay"
         if m.video <> invalid
             videoState = m.video.state
             if videoState = "playing" then m.video.control = "pause"
         end if
+    else if request = "dismiss"
+        if m.top <> invalid then m.top.SetFocus(true)
     else if request = "subtitles"
         OpenSubtitlePicker(1)
     else if request = "audio"
@@ -1779,9 +1788,16 @@ sub onPlaybackControlsRequest()
         if m.top <> invalid then m.top.SetFocus(true)
         if m.video <> invalid
             videoState = m.video.state
-            if videoState = "paused" then m.video.control = "resume"
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
         end if
     end if
+end sub
+
+sub ShowPlaybackFeedback(isPlaying as boolean)
+    if m.playbackFeedback <> invalid then m.playbackFeedback.callFunc("Show", isPlaying)
 end sub
 
 function SeekVideoTo(position as dynamic) as boolean
@@ -2635,29 +2651,36 @@ function OnKeyEvent(key as string, press as boolean) as boolean
     end if
 
     if key = "pause"
-        if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
-            m.playbackControls.callFunc("HandleTransportKey", key)
-        else
-            m.video.control = "pause"
-            if m.playbackControls <> invalid
-                if m.playbackControls.active
+        m.video.control = "pause"
+        ShowPlaybackFeedback(false)
+        if m.playbackControls <> invalid
+            if m.playbackControls.active
+                if m.playbackControls.callFunc("CurrentMode") = "actions"
                     m.playbackControls.callFunc("HandleTransportKey", key)
-                else
-                    m.playbackControls.callFunc("ShowProgress")
                 end if
+            else
+                m.playbackControls.callFunc("ShowProgress")
             end if
         end if
         return true
     else if key = "play"
-        if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
-            m.playbackControls.callFunc("HandleTransportKey", key)
-        else
-            m.video.control = "resume"
-            if m.playbackControls <> invalid
-                if m.playbackControls.active
+        videoState = m.video.state
+        if videoState = "playing"
+            m.video.control = "pause"
+            ShowPlaybackFeedback(false)
+            if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "actions"
+                m.playbackControls.callFunc("HandleTransportKey", key)
+            else if m.playbackControls <> invalid and not m.playbackControls.active
+                m.playbackControls.callFunc("ShowProgress")
+            end if
+        else if videoState = "paused"
+            if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
+                m.playbackControls.callFunc("HandleTransportKey", key)
+            else
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+                if m.playbackControls <> invalid and m.playbackControls.active
                     m.playbackControls.callFunc("HandleTransportKey", key)
-                else
-                    m.playbackControls.callFunc("ShowProgress")
                 end if
             end if
         end if
@@ -2677,8 +2700,14 @@ function OnKeyEvent(key as string, press as boolean) as boolean
     if m.playbackControls <> invalid and m.playbackControls.active then return false
     if key = "OK"
         videoState = m.video.state
-        if videoState = "playing" then m.video.control = "pause"
-        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        if videoState = "playing"
+            m.video.control = "pause"
+            ShowPlaybackFeedback(false)
+            if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        else if videoState = "paused"
+            m.video.control = "resume"
+            ShowPlaybackFeedback(true)
+        end if
         return true
     else if key = "left" or key = "right"
         PauseVideoForControls()
