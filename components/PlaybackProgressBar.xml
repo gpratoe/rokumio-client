@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="PlaybackProgressBar" extends="Group">
+    <interface>
+        <field id="position" type="float" value="0" />
+        <field id="duration" type="float" value="0" />
+        <field id="focused" type="boolean" value="false" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/PlaybackControlsLayout.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/PlaybackControlsState.bs" />
+    <script type="text/brightscript" uri="pkg:/components/PlaybackProgressBar.brs" />
+
+    <children>
+        <Group id="progressLineGroup" scaleRotateCenter="[0, 0]">
+            <Rectangle id="progressTrack" />
+            <Rectangle id="progressFill" />
+            <Poster id="progressKnob" uri="pkg:/images/player_progress_knob.png" loadDisplayMode="scaleToFit" />
+        </Group>
+        <Label id="elapsedLabel" font="font:SmallBoldSystemFont" vertAlign="center" />
+        <Label id="remainingLabel" font="font:SmallBoldSystemFont" horizAlign="right" vertAlign="center" />
+
+        <Animation id="progressGeometryAnimation" duration="0.24" repeat="false" easeFunction="inOutQuad">
+            <Vector2DFieldInterpolator id="progressScaleInterpolator" fieldToInterp="progressLineGroup.scale" key="[0.0, 1.0]" keyValue="[[0.88, 0.5], [1.0, 1.0]]" />
+            <Vector2DFieldInterpolator id="progressTranslationInterpolator" fieldToInterp="progressLineGroup.translation" key="[0.0, 1.0]" keyValue="[[220, 963], [120, 958]]" />
+        </Animation>
+        <Animation id="progressTimesFadeIn" duration="0.2" repeat="false" easeFunction="inOutQuad">
+            <FloatFieldInterpolator id="elapsedFadeInInterpolator" fieldToInterp="elapsedLabel.opacity" key="[0.0, 1.0]" keyValue="[0.0, 1.0]" />
+            <FloatFieldInterpolator id="remainingFadeInInterpolator" fieldToInterp="remainingLabel.opacity" key="[0.0, 1.0]" keyValue="[0.0, 1.0]" />
+        </Animation>
+        <Animation id="progressTimesFadeOut" duration="0.16" repeat="false" easeFunction="inOutQuad">
+            <FloatFieldInterpolator id="elapsedFadeOutInterpolator" fieldToInterp="elapsedLabel.opacity" key="[0.0, 1.0]" keyValue="[1.0, 0.0]" />
+            <FloatFieldInterpolator id="remainingFadeOutInterpolator" fieldToInterp="remainingLabel.opacity" key="[0.0, 1.0]" keyValue="[1.0, 0.0]" />
+        </Animation>
+    </children>
+</component>

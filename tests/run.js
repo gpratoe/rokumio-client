@@ -57,6 +57,8 @@ async function writeCombinedScript() {
         'tests/watchedcodec.test.brs',
         'tests/videoidcodec.test.brs',
         'tests/timeutil.test.brs',
+        'source/util/PlaybackControlsState.bs',
+        'tests/playbackcontrolsstate.test.brs',
         'tests/emojilabel.test.brs',
         'tests/watchstatebuffer.test.brs',
         'tests/stremiolibrarycodec.test.brs',
@@ -1474,7 +1476,7 @@ function checkStaggeredSyncContract() {
         const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(brs);
         if (!start) return null;
         const rest = brs.slice(start.index);
-        const end = rest.slice(1).search(/^[ \\t]*end\\s+(?:sub|function)\\b/m);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
         return end === -1 ? rest : rest.slice(0, end + 1);
     };
 
@@ -5798,8 +5800,8 @@ function checkAddonOrderingContract() {
         if (!/SetCaptionMode\("off"\)/.test(apply) || !/LoadSubtitleCues\(selected\)/.test(apply)) {
             err('PlayerScreen.ApplySubtitleIndex does not hold native captions Off for the custom renderer — a native "On" over an unloadable list is the caption state the player cannot exit, and two renderers would double-paint a usable one');
         }
-        if (!/ConfigurePlaybackActionButtons\(\)/.test(apply)) {
-            err('PlayerScreen.ApplySubtitleIndex does not refresh playback action buttons');
+        if (!/ConfigurePlaybackControls\(\)/.test(apply)) {
+            err('PlayerScreen.ApplySubtitleIndex does not refresh custom playback controls');
         }
     }
 
@@ -5824,6 +5826,14 @@ function checkCustomSubtitleRendererContract() {
     const pickerLayout = code(read('source/util/SubtitlePickerLayout.bs'));
     const pickerSectionXml = read('components/SubtitlePickerSection.xml');
     const pickerSectionBrs = code(read('components/SubtitlePickerSection.brs'));
+    const controlsXml = read('components/PlaybackControls.xml');
+    const controlsBrs = code(read('components/PlaybackControls.brs'));
+    const controlsLayout = code(read('source/util/PlaybackControlsLayout.bs'));
+    const actionButtonXml = read('components/PlaybackActionButton.xml');
+    const actionButtonBrs = code(read('components/PlaybackActionButton.brs'));
+    const progressBarXml = read('components/PlaybackProgressBar.xml');
+    const progressBarBrs = code(read('components/PlaybackProgressBar.brs'));
+    const controlsState = code(read('source/util/PlaybackControlsState.bs'));
     const cueTask = code(read('components/SubtitleCueTask.brs'));
     const cueTaskXml = read('components/SubtitleCueTask.xml');
     const captionStyle = read('source/util/CaptionStyle.bs');
@@ -6024,8 +6034,10 @@ function checkCustomSubtitleRendererContract() {
     } else if (firstCapturedKeyAt !== -1 && firstCapturedKeyAt < pickerGuardAt) {
         err('PlayerScreen.OnKeyEvent handles a remote key before checking m.subtitlePickerOpen — the native Video would lose that key');
     }
-    if (!/if m\.video = invalid/.test(keys) || keys.lastIndexOf('return false') <= pickerGuardAt) {
-        err('PlayerScreen.OnKeyEvent no longer falls through to the native Video when the picker is closed');
+    if (!/if key = "back" or key = "options" then return false/.test(keys) ||
+        !/key = "OK"[\s\S]*?ShowActions/.test(keys) ||
+        !/key = "left" or key = "right"[\s\S]*?ShowProgress/.test(keys)) {
+        err('PlayerScreen.OnKeyEvent must let Back/Options reach Roku and reveal custom controls from video mode');
     }
 
     // In-player subtitle picker. It hangs off Roku's documented native pause
@@ -6038,6 +6050,92 @@ function checkCustomSubtitleRendererContract() {
         const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
         return end === -1 ? rest : rest.slice(0, end + 1);
     };
+    const controlsBody = (name) => {
+        const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(controlsBrs);
+        if (!start) return '';
+        const rest = controlsBrs.slice(start.index);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
+        return end === -1 ? rest : rest.slice(0, end + 1);
+    };
+
+    // Custom playback controls are split into behavior, reusable visual
+    // components, and a single geometry config. Assert event routing here;
+    // timing/seek arithmetic is covered by the pure BRS state unit tests.
+    if (!/PlaybackControls\s+id="playbackControls"/.test(xml) ||
+        !/PlaybackActionButton/.test(controlsXml) ||
+        !/PlaybackProgressBar/.test(controlsXml) ||
+        !/PlaybackControlsLayout\.bs/.test(controlsXml) ||
+        !/PlaybackControlsState\.bs/.test(controlsXml) ||
+        !/PlaybackControlsLayout\.bs/.test(actionButtonXml) ||
+        !/PlaybackControlsLayout\.bs/.test(progressBarXml)) {
+        err('player controls must remain split into reusable action/progress components and shared layout/state modules');
+    }
+    if (/m\.top\.(?:width|height)\s*=/.test(actionButtonBrs) ||
+        /m\.(?:top|lineGroup)\.(?:width|height)\s*=/.test(progressBarBrs) ||
+        /m\.progressBar\.(?:width|height)\s*=/.test(controlsBrs)) {
+        err('custom Group components must not receive unsupported width/height writes');
+    }
+    if (!/id="mediaLogo"[^>]*loadWidth="560"[^>]*loadHeight="360"[^>]*loadDisplayMode="scaleToFit"/.test(controlsXml)) {
+        err('PlaybackControls logo must use the shared 560x360 scaleToFit texture request');
+    }
+    if (!/PlaybackControlsModeAfterKey\(m\.mode, key\)/.test(controlsBody('OnKeyEvent')) ||
+        !/PlaybackControlsNextAction\(m\.actionIndex, -1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
+        !/PlaybackControlsNextAction\(m\.actionIndex, 1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
+        !/SeekBy\(-1\)/.test(controlsBody('OnKeyEvent')) || !/SeekBy\(1\)/.test(controlsBody('OnKeyEvent')) ||
+        !/m\.top\.request = "video"/.test(controlsBody('OnKeyEvent'))) {
+        err('custom controls key routing must wrap actions, move between sections, seek, and return to video');
+    }
+    if (!/request = "replay"[\s\S]*?SeekVideoTo\(0\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "commitSeek"[\s\S]*?SeekVideoTo\(m\.playbackControls\.seekRequest\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "subtitles"[\s\S]*?OpenSubtitlePicker\(1\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "audio"[\s\S]*?OpenSubtitlePicker\(2\)/.test(body('onPlaybackControlsRequest')) ||
+        !/m\.video\.seek = target/.test(body('SeekVideoTo')) ||
+        !/UpdatePlaybackControlsData\(\)/.test(body('onVideoPositionChanged') + body('onVideoDurationChanged'))) {
+        err('PlayerScreen must route replay-to-zero, seek, picker entry, and Video timeline updates');
+    }
+    if (!/m\.displayPosition\s*=\s*target/.test(controlsBody('SeekBy')) ||
+        /m\.top\.seekRequest\s*=/.test(controlsBody('SeekBy')) ||
+        !/m\.top\.seekRequest\s*=\s*m\.displayPosition/.test(controlsBody('CommitSeekAndReturn')) ||
+        !/m\.top\.request\s*=\s*"commitSeek"/.test(controlsBody('CommitSeekAndReturn'))) {
+        err('progress seeking must preview positions and only seek after OK/Play');
+    }
+    if (!/id="seekRepeatTimer"/.test(controlsXml) ||
+        !/ObserveField\("fire",\s*"onSeekRepeatFire"\)/.test(controlsBrs) ||
+        !/SeekBy\(m\.seekRepeatDelta\)/.test(controlsBody('onSeekRepeatFire')) ||
+        !/key = "left" or key = "right" then StopSeekRepeat\(\)/.test(controlsBody('OnKeyEvent'))) {
+        err('holding Left/Right on progress must keep preview-seeking until key release');
+    }
+    if (!/id="trickPlayPill"/.test(controlsXml) ||
+        !/id="trickPlayTimer"/.test(controlsXml) ||
+        !/m\.trickPlaySpeed = 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed = m\.trickPlaySpeed \+ 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed >= 3[\s\S]*?return/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed <= 1[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed = m\.trickPlaySpeed - 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/PlaybackControlsTrickPlayRate\(m\.trickPlaySpeed, m\.layout\.trickPlay\.timelineSecondsPerSecond\)/.test(controlsBody('AdvanceTrickPlayPreview')) ||
+        !/m\.top\.request = "trickPlay"/.test(controlsBody('BeginTrickPlay')) ||
+        !/request = "trickPlay"[\s\S]*?m\.video\.control = "pause"/.test(body('onPlaybackControlsRequest'))) {
+        err('Rewind/Fast Forward must preview continuously from x1 through x3 and pause during preview');
+    }
+    if (!/if key = "OK"[\s\S]*?callFunc\("ShowProgress"\)/.test(body('OnKeyEvent')) ||
+        !/callFunc\("HandleTransportKey", key\)/.test(body('OnKeyEvent')) ||
+        !/m\.mode = "progress"[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('HandleTransportKey'))) {
+        err('OK and Play/Pause must focus progress and commit a staged seek through the same return path');
+    }
+    if (!/PlaybackControlsProgressFraction\(position, duration\)/.test(progressBarBrs) ||
+        !/PlaybackControlsFormatTime\(position\)/.test(progressBarBrs) ||
+        !/PlaybackControlsFormatTime\(left\)/.test(progressBarBrs)) {
+        err('progress display must use the tested timeline fraction and elapsed/remaining format helpers');
+    }
+    if (!/RenderLogo\(m\.mode = "progress" and m\.top\.logoUri <> ""\)/.test(controlsBody('Render')) ||
+        !/m\.logoFadeOut\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
+        !/m\.logoFadeIn\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
+        !/AnimateGeometry\(focused\)/.test(progressBarBrs) ||
+        !/AnimateTimes\(focused\)/.test(progressBarBrs) ||
+        !/m\.timesFadeIn\.control\s*=\s*"start"/.test(progressBarBrs) ||
+        !/m\.timesFadeOut\.control\s*=\s*"start"/.test(progressBarBrs)) {
+        err('logo visibility, progress expansion, and elapsed/remaining labels must transition with focus');
+    }
 
     if (!/pkg:\/source\/util\/SubtitleLanguages\.bs/.test(pickerXml) && !/pkg:\/source\/util\/SubtitleLanguages\.bs/.test(xml)) {
         err('Subtitle picker does not include SubtitleLanguages.bs — pob/spl would fall through to an "other languages" row');
@@ -6208,7 +6306,7 @@ function checkCustomSubtitleRendererContract() {
         err('subtitle picker must stay monochrome with chip-like rounded card treatment');
     }
     const texts = JSON.parse(read('source/util/texts.json'));
-    for (const key of ['subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks']) {
+    for (const key of ['playbackReplay', 'buffering', 'subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks']) {
         if (!texts.en.player[key] || !texts.es.player[key]) {
             err(`texts.json is missing player.${key} in English or Spanish — the picker would paint a blank label`);
         }
@@ -6219,29 +6317,27 @@ function checkCustomSubtitleRendererContract() {
     if (texts.en.player.subtitlePickerHint || texts.es.player.subtitlePickerHint) {
         err('texts.json still carries subtitlePickerHint — the lean picker has no bottom hint label');
     }
-    if (!/InitSubtitlePicker\(\)/.test(player)) {
-        err('PlayerScreen.init does not call InitSubtitlePicker() — the static picker slots are never bound');
+    if (!/InitSubtitlePicker\(\)/.test(player) || !/InitPlaybackControls\(\)/.test(player)) {
+        err('PlayerScreen must initialize both the existing picker and custom playback controls');
     }
-    if (!/m\.video\.ObserveField\("playbackActionButtonSelected"/.test(player)) {
-        err('PlayerScreen does not observe playbackActionButtonSelected — the native subtitles button cannot open the picker');
+    if (!/ObserveField\("request",\s*"onPlaybackControlsRequest"\)/.test(body('InitPlaybackControls')) ||
+        !/ObserveField\("active",\s*"onPlaybackControlsActiveChanged"\)/.test(body('InitPlaybackControls')) ||
+        !/PlaybackControls\s+id="playbackControls"/.test(xml)) {
+        err('PlayerScreen must receive semantic action and seek requests from PlaybackControls');
     }
-    const buttons = body('ConfigurePlaybackActionButtons');
-    if (!/m\.video\.playbackActionButtons\s*=/.test(buttons) ||
-        !/pkg:\/images\/subtitles\.png/.test(buttons) ||
-        !/pkg:\/images\/audio_track\.png/.test(buttons) ||
-        !/buttonIsDisabled/.test(buttons) ||
-        !/playbackActionButtonSelected\s*=\s*-1/.test(buttons)) {
-        err('PlayerScreen must publish separate subtitle and audio icon actions and park selected index at -1');
+    if (!/m\.video\.suppressCaptions\s*=\s*true/.test(body('onPlaybackControlsActiveChanged')) ||
+        !/m\.video\.suppressCaptions\s*=\s*m\.playbackControlsPreviousSuppressCaptions/.test(body('onPlaybackControlsActiveChanged')) ||
+        !/m\.playbackControls\.active/.test(body('RenderSubtitleAt')) ||
+        player.indexOf('m.playbackControlsCaptionsSuppressed = false') > player.indexOf('InitPlaybackControls()')) {
+        err('subtitles must hide while controls are active and restore the prior native caption suppression state afterward');
     }
-    if (!fs.existsSync(path.join(projectRoot, 'images', 'subtitles.png'))) {
-        err('images/subtitles.png is missing — the native action button has no icon to paint');
-    }
-    if (!fs.existsSync(path.join(projectRoot, 'images', 'audio_track.png'))) {
-        err('images/audio_track.png is missing — the native audio action button has no icon to paint');
+    if (!/m\.video\.enableUI\s*=\s*false/.test(body('CustomizeVideoNode')) ||
+        !/m\.video\.playbackActionButtons\s*=\s*\[\]/.test(body('ConfigurePlaybackControls'))) {
+        err('custom controls must suppress duplicate native transport/action UI');
     }
     for (const name of ['CustomizeVideoNode', 'ApplySubtitleIndex', 'ClearSubtitles']) {
-        if (!/ConfigurePlaybackActionButtons\(\)/.test(body(name))) {
-            err(`PlayerScreen.${name} does not refresh the native subtitles button — it can stay disabled/enabled for the wrong play`);
+        if (!/ConfigurePlaybackControls\(\)/.test(body(name))) {
+            err(`PlayerScreen.${name} does not refresh custom playback control availability`);
         }
     }
     if (!/SubtitleLanguageGroupInfo\(/.test(body('RebuildSubtitleLanguageGroups') + pickerBrs) ||
@@ -6257,11 +6353,10 @@ function checkCustomSubtitleRendererContract() {
         !/DisableSubtitles\(\)/.test(pickerBrs)) {
         err('Off and Embedded/Add-ons separators must be items in the unified scrollable language list');
     }
-    if (!/SetFocus\(true\)/.test(body('OpenSubtitlePicker') + pickerBrs) ||
-        !/SetFocus\(true\)/.test(body('CloseSubtitlePicker')) ||
-        !/playbackActionButtonFocused\s*=\s*m\.subtitlePickerReturnButtonIndex/.test(body('CloseSubtitlePicker')) ||
-        !/m\.subtitlePickerReturnButtonIndex\s*=\s*entryButton/.test(body('OpenSubtitlePicker'))) {
-        err('closing the tray must restore focus to the exact native action button that opened it');
+    if (!/m\.subtitlePickerReturnButtonIndex\s*=\s*entryButton/.test(body('OpenSubtitlePicker')) ||
+        !/ShowActions",\s*m\.subtitlePickerReturnButtonIndex/.test(body('CloseSubtitlePicker')) ||
+        !/m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest'))) {
+        err('closing the tray must restore controls focus to the exact action that opened it');
     }
     for (const name of ['onVideoStateChanged', 'OnExit', 'ResetVideoNode']) {
         if (!/CloseSubtitlePicker\(\)/.test(body(name))) {
@@ -6278,17 +6373,19 @@ function checkCustomSubtitleRendererContract() {
         !/ObserveField\("availableAudioTracks"/.test(player) || !/ObserveField\("audioTrack"/.test(player)) {
         err('the audio card is not wired to Roku availableAudioTracks/audioTrack');
     }
-    const actionSelection = body('onPlaybackActionButtonSelected');
-    if (!/selected\s*=\s*0[\s\S]*?control\s*=\s*"resume"/.test(actionSelection) ||
-        !/selected\s*<>\s*1\s+and\s+selected\s*<>\s*2/.test(actionSelection)) {
-        err('the action row must explicitly resume Play and dispatch its separate subtitle/audio buttons');
+    const actionSelection = body('onPlaybackControlsRequest');
+    if (!/request\s*=\s*"replay"[\s\S]*?SeekVideoTo\(0\)/.test(actionSelection) ||
+        !/request\s*=\s*"subtitles"[\s\S]*?OpenSubtitlePicker\(1\)/.test(actionSelection) ||
+        !/request\s*=\s*"audio"[\s\S]*?OpenSubtitlePicker\(2\)/.test(actionSelection) ||
+        !/m\.video\.seek\s*=\s*target/.test(body('SeekVideoTo'))) {
+        err('custom action controls must route replay-to-zero, subtitle, and audio actions through PlayerScreen');
     }
     if (!fs.existsSync(path.join(projectRoot, 'fonts', 'NotoSansArabicUI-Regular.ttf')) ||
         !fs.existsSync(path.join(projectRoot, 'fonts', 'LICENSE-NotoSansArabicUI.txt')) ||
         !/subtitleArabicFont/.test(pickerXml) || !/SubtitleLanguageUsesArabicFont/.test(pickerBrs)) {
         err('Arabic-language labels need the bundled Noto Sans Arabic UI font and its OFL license');
     }
-    for (const name of ['onPlaybackActionButtonSelected', 'OpenSubtitlePicker', 'CloseSubtitlePicker', 'OnKeyEvent']) {
+    for (const name of ['OpenSubtitlePicker', 'CloseSubtitlePicker', 'OnKeyEvent']) {
         if (/CreateObject\(|CreateChild\(/.test(body(name))) {
             err(`PlayerScreen.${name} creates a SceneGraph node — key handlers must only rebind static slots`);
         }

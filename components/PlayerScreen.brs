@@ -15,11 +15,10 @@
 ' field; playback state is surfaced through the status label so a broken stream
 ' is a message, not a black screen.
 '
-' Transport is the platform's: the Video runs with enableUI and enableTrickPlay
-' on, so OK/play-pause show the native pause screen, Left/Right and FF/RW use
-' the native seek/trick-play UI, and "*" opens Roku's Options overlay with its
-' certification-mandated captions dialog. The screen only owns the resolve
-' (pre-video) phase and teardown; Back records the position and pops.
+' Video remains the playback engine. PlaybackControls owns the app's transport
+' surface and key navigation; Video.enableUI is disabled so Roku does not paint
+' a second control bar. Roku's fullscreen closed-caption dialog remains available
+' on * as required by the Video node contract.
 '
 ' Subtitle captions are fetched off-thread (SubtitleLoaderTask) from an add-on
 ' advertising the "subtitles" resource (OpenSubtitles v3 is the built-in, an
@@ -55,6 +54,7 @@
 ' request can never land and can never be applied.
 sub init()
     m.video = m.top.FindNode("video")
+    m.playbackControls = m.top.FindNode("playbackControls")
     m.status = m.top.FindNode("playerStatus")
     m.bufferingGroup = m.top.FindNode("bufferingGroup")
     m.logoBack = m.top.FindNode("logoBack")
@@ -66,6 +66,10 @@ sub init()
 
     InitCustomSubtitles()
     InitSubtitlePicker()
+    m.playbackControlsCaptionsSuppressed = false
+    m.playbackControlsVideoCaptionsSuppressed = false
+    m.playbackControlsPreviousSuppressCaptions = false
+    InitPlaybackControls()
 
     ' Observed here rather than in CreateVideo: this screen is a static child
     ' that survives every pop, so CreateVideo runs once per play and observing
@@ -73,18 +77,12 @@ sub init()
     m.video.ObserveField("state", "onVideoStateChanged")
     m.video.ObserveField("bufferingStatus", "onBufferingStatusChanged")
     m.video.ObserveField("position", "onVideoPositionChanged")
+    if m.video.HasField("duration") then m.video.ObserveField("duration", "onVideoDurationChanged")
     if m.video.HasField("globalCaptionMode") then m.video.ObserveField("globalCaptionMode", "onCaptionModeChanged")
     if m.video.HasField("subtitleTrack") then m.video.ObserveField("subtitleTrack", "onSubtitleTrackChanged")
     if m.video.HasField("availableSubtitleTracks") then m.video.ObserveField("availableSubtitleTracks", "onAvailableSubtitleTracksChanged")
     if m.video.HasField("availableAudioTracks") then m.video.ObserveField("availableAudioTracks", "onAudioTracksChanged")
     if m.video.HasField("audioTrack") then m.video.ObserveField("audioTrack", "onAudioTrackChanged")
-    ' Native pause-screen action button. Park the index at -1 before observing
-    ' so the field's initial/assignment notification cannot open the picker.
-    if m.video.HasField("playbackActionButtonSelected")
-        m.video.playbackActionButtonSelected = -1
-        m.video.ObserveField("playbackActionButtonSelected", "onPlaybackActionButtonSelected")
-    end if
-
     m.resolveTask = invalid
     m.subtitleTask = invalid
     m.subtitleParams = invalid
@@ -163,6 +161,14 @@ function OnEnter(params as object) as void
     m.playParams = params
     m.saved = false
     m.hasPlayed = false
+    if m.playbackControls <> invalid
+        m.playbackControls.logoUri = ""
+        if params.logo <> invalid and params.logo <> "" then m.playbackControls.logoUri = params.logo
+        m.playbackControls.replayLabel = Lang("player", "playbackReplay")
+        m.playbackControls.subtitlesLabel = Lang("player", "captionsFallback")
+        m.playbackControls.audioLabel = Lang("player", "subtitlePickerAudio")
+        m.playbackControls.callFunc("HideControls")
+    end if
     ' The per-play flags reset at the real per-play boundary. m.playStarted in
     ' particular: LaunchSubtitleFetch refuses a fetch while it stands, so a flag
     ' left over from the previous play silently kills every play after the
@@ -873,7 +879,7 @@ sub onSubtitleResult()
         ' every provider anyway, so nothing is lost permanently.
         print "[subs] DROPPED " ; raw ; " track(s) from " ; RedactUrl(m.subtitleAsked) ; " — playback had already started, and a track array written mid-play hangs the player"
         m.subtitlePickerTracks = BuildSubtitlePickerTracks()
-        ConfigurePlaybackActionButtons()
+        ConfigurePlaybackControls()
         RefreshOpenSubtitlePickerData()
     end if
     picked = SelectedSubtitleTrack()
@@ -914,10 +920,10 @@ sub ClearSubtitles()
     m.subtitleIndex = -1
     m.subtitlePickerSelectedSource = "off"
     m.subtitlePickerSelectedTrackName = ""
-    ' The action button mirrors the raw list, not the built ContentNode array:
-    ' clear both together so a stale picker cannot stay enabled after a play
-    ' that ended up with no usable captions.
-    ConfigurePlaybackActionButtons()
+    ' The custom controls mirror the raw list, not the built ContentNode array:
+    ' clear both together so a stale Subtitles action cannot stay enabled after a
+    ' play that ended up with no usable captions.
+    ConfigurePlaybackControls()
 end sub
 
 ' Apply the current subtitle selection. Add-on tracks are app-managed: we never
@@ -929,9 +935,9 @@ sub ApplySubtitleIndex(content as object)
     if content = invalid then content = CurrentContent()
     if content = invalid then return
 
-    ' Keep the native action button in step with available tracks. Safe on both
-    ' sides of pre-play handoff; no subtitle track arrays are written to content.
-    ConfigurePlaybackActionButtons()
+    ' Keep custom action availability in step with tracks on both sides of the
+    ' pre-play handoff; no subtitle track arrays are written to content here.
+    ConfigurePlaybackControls()
     RefreshOpenSubtitlePickerData()
 
     selected = SelectedSubtitleTrack()
@@ -1362,6 +1368,25 @@ end sub
 ' CustomizeVideoNode so a cue boundary is hit within a frame or two.
 sub onVideoPositionChanged()
     RenderSubtitleAt(CurrentVideoPosition())
+    UpdatePlaybackControlsData()
+end sub
+
+sub onVideoDurationChanged()
+    UpdatePlaybackControlsData()
+end sub
+
+sub UpdatePlaybackControlsData()
+    if m.playbackControls = invalid then return
+    if m.video <> invalid
+        position = 0
+        duration = 0
+        if m.video.HasField("position") and m.video.position <> invalid then position = m.video.position
+        if m.video.HasField("duration") and m.video.duration <> invalid then duration = m.video.duration
+        m.playbackControls.position = position
+        m.playbackControls.duration = duration
+        seekAvailable = m.video.HasField("seek") and duration > 0
+        m.playbackControls.seekAvailable = seekAvailable
+    end if
 end sub
 
 function CurrentVideoPosition() as dynamic
@@ -1453,6 +1478,10 @@ end function
 
 sub RenderSubtitleAt(position as dynamic)
     if m.subtitleOverlay = invalid then return
+    if m.playbackControls <> invalid and m.playbackControls.active
+        HideCustomSubtitles()
+        return
+    end if
     if NativeCaptionsOn()
         HideCustomSubtitles()
         return
@@ -1647,11 +1676,9 @@ end sub
 ' ---------------------------------------------------------------------------
 ' In-player subtitle picker.
 '
-' Entry points are the separate native Video subtitle/audio action buttons.
-' Roku paints their icons in its pause/progress chrome, so no custom widget is in
-' the focus chain while playback is normal. Selecting either opens this app-owned
-' group; OnKeyEvent owns input only while it is visible. All rows are static XML
-' slots — this handler never creates nodes inside a Video observer or key handler.
+' PlaybackControls emits the entry action and this screen supplies the Video
+' track data and applies preview/commit effects. The picker stays a separate
+' focused component and temporarily replaces the controls surface.
 ' ---------------------------------------------------------------------------
 
 function SUBTITLE_PICKER_SLOTS() as integer
@@ -1668,26 +1695,112 @@ sub InitSubtitlePicker()
     m.subtitlePicker.ObserveField("disableSubtitles", "onSubtitlePickerDisableSubtitles")
 end sub
 
-' Documented Video field: the first button is the platform's normal Play/Resume
-' action; the second uses the supplied icon and opens the combined subtitle/audio
-' tray. Keep it enabled when either subtitles or alternate audio tracks exist.
-sub ConfigurePlaybackActionButtons()
-    if m.video = invalid then return
-    if not m.video.HasField("playbackActionButtons") then return
+sub InitPlaybackControls()
+    m.playbackControls = m.top.FindNode("playbackControls")
+    if m.playbackControls = invalid then return
+    m.playbackControls.ObserveField("request", "onPlaybackControlsRequest")
+    m.playbackControls.ObserveField("active", "onPlaybackControlsActiveChanged")
+    m.playbackControls.callFunc("HideControls")
+end sub
 
+sub onPlaybackControlsActiveChanged()
+    if m.playbackControls = invalid then return
+    controlsVisible = (m.playbackControls.active = true)
+    if controlsVisible
+        if m.playbackControlsCaptionsSuppressed = true then return
+        m.playbackControlsCaptionsSuppressed = true
+        if m.video <> invalid and m.video.HasField("suppressCaptions")
+            previousValue = m.video.suppressCaptions
+            if previousValue <> invalid then m.playbackControlsPreviousSuppressCaptions = previousValue
+            m.video.suppressCaptions = true
+            m.playbackControlsVideoCaptionsSuppressed = true
+        end if
+        HideCustomSubtitles()
+        return
+    end if
+
+    if m.playbackControlsCaptionsSuppressed <> true then return
+    m.playbackControlsCaptionsSuppressed = false
+    if m.playbackControlsVideoCaptionsSuppressed = true and m.video <> invalid and m.video.HasField("suppressCaptions")
+        m.video.suppressCaptions = m.playbackControlsPreviousSuppressCaptions
+    end if
+    m.playbackControlsVideoCaptionsSuppressed = false
+    m.playbackControlsPreviousSuppressCaptions = false
+    if NativeCaptionsOn()
+        HideCustomSubtitles()
+    else
+        RenderSubtitleAt(CurrentVideoPosition())
+    end if
+end sub
+
+' The action-row visuals are app-owned. Keep Roku's custom native action row
+' empty as a guard against duplicate controls if a firmware still paints it.
+sub ConfigurePlaybackControls()
+    if m.video = invalid then return
+    if m.video.HasField("playbackActionButtons") then m.video.playbackActionButtons = []
+    if m.playbackControls = invalid then return
     m.subtitlePickerTracks = BuildSubtitlePickerTracks()
     subtitleLanguages = RebuildSubtitleLanguageGroups()
     subtitlesAvailable = subtitleLanguages.embedded.Count() > 0 or subtitleLanguages.addon.Count() > 0
     audio = BuildAudioTrackOptions()
     audioAvailable = audio.Count() > 1
-    icon = "pkg:/images/subtitles.png"
-    m.video.playbackActionButtons = [
-        { text: Lang("details", "play"), icon: "", focusIcon: "", buttonIsDisabled: false }
-        { text: Lang("player", "captionsFallback"), icon: icon, focusIcon: icon, buttonIsDisabled: not subtitlesAvailable }
-        { text: Lang("player", "subtitlePickerAudio"), icon: "pkg:/images/audio_track.png", focusIcon: "pkg:/images/audio_track.png", buttonIsDisabled: not audioAvailable }
-    ]
-    if m.video.HasField("playbackActionButtonSelected") then m.video.playbackActionButtonSelected = -1
+    m.playbackControls.subtitlesAvailable = subtitlesAvailable
+    m.playbackControls.audioAvailable = audioAvailable
+    UpdatePlaybackControlsData()
 end sub
+
+sub onPlaybackControlsRequest()
+    if m.playbackControls = invalid then return
+    request = m.playbackControls.request
+    if request = "replay"
+        seekApplied = SeekVideoTo(0)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused" then m.video.control = "resume"
+        end if
+        m.top.SetFocus(true)
+    else if request = "commitSeek"
+        seekApplied = SeekVideoTo(m.playbackControls.seekRequest)
+        m.top.SetFocus(true)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused" then m.video.control = "resume"
+        end if
+    else if request = "trickPlay"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing" then m.video.control = "pause"
+        end if
+    else if request = "subtitles"
+        OpenSubtitlePicker(1)
+    else if request = "audio"
+        OpenSubtitlePicker(2)
+    else if request = "video"
+        if m.top <> invalid then m.top.SetFocus(true)
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused" then m.video.control = "resume"
+        end if
+    end if
+end sub
+
+function SeekVideoTo(position as dynamic) as boolean
+    if m.video = invalid or not m.video.HasField("seek") then return false
+    if position = invalid then return false
+    target = Int(position)
+    if target < 0 then target = 0
+    duration = m.video.duration
+    if duration <> invalid and duration > 0 and target > duration then target = Int(duration)
+    try
+        videoState = m.video.state
+        if m.video.HasField("autoplayAfterSeek") then m.video.autoplayAfterSeek = (videoState <> "paused")
+        m.video.seek = target
+        return true
+    catch e
+        print "[player-controls] Video seek failed: " ; e.message
+        return false
+    end try
+end function
 
 sub RefreshOpenSubtitlePickerData()
     if not m.subtitlePickerOpen or m.subtitlePicker = invalid then return
@@ -1704,7 +1817,7 @@ end sub
 
 sub onAudioTracksChanged()
     m.audioTrackOptions = BuildAudioTrackOptions()
-    ConfigurePlaybackActionButtons()
+    ConfigurePlaybackControls()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         if m.video <> invalid and m.video.HasField("availableAudioTracks")
             m.subtitlePicker.audioTracks = m.video.availableAudioTracks
@@ -1720,26 +1833,10 @@ end sub
 
 sub onAvailableSubtitleTracksChanged()
     m.subtitlePickerTracks = BuildSubtitlePickerTracks()
-    ConfigurePlaybackActionButtons()
+    ConfigurePlaybackControls()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
     end if
-end sub
-
-sub onPlaybackActionButtonSelected()
-    if m.video = invalid then return
-    if not m.video.HasField("playbackActionButtonSelected") then return
-    selected = m.video.playbackActionButtonSelected
-    if selected = 0
-        ' Custom playbackActionButtons replace Roku's default row; explicitly
-        ' resume instead of relying on an empty-icon button to act as Play.
-        m.video.playbackActionButtonSelected = -1
-        m.video.control = "resume"
-        return
-    end if
-    if selected <> 1 and selected <> 2 then return
-    if m.subtitlePickerOpen then return
-    OpenSubtitlePicker()
 end sub
 
 function RawSubtitleUrl(track as object) as string
@@ -1943,17 +2040,11 @@ function RebuildSubtitleLanguageGroups() as object
 end function
 
 
-sub OpenSubtitlePicker()
+sub OpenSubtitlePicker(entryButton = 1 as integer)
     if m.video = invalid or m.subtitlePicker = invalid
         return
     end if
     if m.subtitlePickerOpen then return
-
-    entryButton = 1
-    if m.video.HasField("playbackActionButtonSelected")
-        selectedButton = m.video.playbackActionButtonSelected
-        if selectedButton = 1 or selectedButton = 2 then entryButton = selectedButton
-    end if
     m.subtitlePickerReturnButtonIndex = entryButton
     m.subtitlePickerTracks = BuildSubtitlePickerTracks()
 
@@ -1966,6 +2057,7 @@ sub OpenSubtitlePicker()
     hasAudio = audioTracks.Count() > 1
     if not hasSubs and not hasAudio
         Notify(Lang("player", "subtitlePickerNoTracks"))
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowActions", entryButton)
         return
     end if
 
@@ -1975,8 +2067,6 @@ sub OpenSubtitlePicker()
         m.video.enableUI = false
         m.subtitlePickerUiSuppressed = true
     end if
-
-    if m.video.HasField("playbackActionButtonSelected") then m.video.playbackActionButtonSelected = -1
 
     m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
     m.subtitlePicker.audioTracks = audioTracks
@@ -1997,13 +2087,15 @@ sub CloseSubtitlePicker()
     m.subtitlePickerOpen = false
     if m.subtitlePicker <> invalid then m.subtitlePicker.open = false
     if m.video = invalid then return
-    if m.video.HasField("playbackActionButtonSelected") then m.video.playbackActionButtonSelected = -1
-    if m.video.HasField("playbackActionButtonFocused") then m.video.playbackActionButtonFocused = m.subtitlePickerReturnButtonIndex
     if m.subtitlePickerUiSuppressed and m.video.HasField("enableUI")
         m.video.enableUI = m.subtitlePickerPreviousEnableUi
         m.subtitlePickerUiSuppressed = false
     end if
-    if wasOpen then m.video.SetFocus(true)
+    if wasOpen and m.playbackControls <> invalid
+        m.playbackControls.callFunc("ShowActions", m.subtitlePickerReturnButtonIndex)
+    else if wasOpen
+        m.top.SetFocus(true)
+    end if
 end sub
 
 sub onSubtitlePickerCloseRequested()
@@ -2109,6 +2201,10 @@ end function
 sub CustomizeVideoNode()
     if m.video = invalid then return
 
+    ' All transport affordances are app-owned now. Keep Video's decoder, stream,
+    ' captions and Options exception, but opt out of its duplicate UI.
+    if m.video.HasField("enableUI") then m.video.enableUI = false
+
     ' Before the trick-play tint and independent of it: the native buffering
     ' suppression has to be armed BEFORE playback so the initial retrieving bar is
     ' already opted out when it would otherwise appear. It does not depend on
@@ -2120,10 +2216,9 @@ sub CustomizeVideoNode()
     ' is also the granularity the eventual sync controls will use.
     if m.video.HasField("notificationInterval") then m.video.notificationInterval = 0.25
 
-    ' Native pause/progress actions for subtitles and audio. Do this before the
-    ' trickPlayBar early return: a firmware without that decorative field must
-    ' still expose these controls. Caption/audio track changes refresh them here.
-    ConfigurePlaybackActionButtons()
+    ' Refresh custom action availability before the trickPlayBar early return:
+    ' a firmware without that decorative field must still expose our controls.
+    ConfigurePlaybackControls()
 
     ' trickPlayBar is a member READ, and a read of a member the running Roku OS
     ' does not have THROWS — where a set of a missing member (see
@@ -2149,28 +2244,25 @@ sub CustomizeVideoNode()
     end try
 end sub
 
-' The platform's buffering feedback is NOT one widget — it is three internal
-' nodes, and the app-owned logo reveal is meant to be the only one on screen:
+' Roku's buffering feedback is spread across internal SceneGraph nodes. The
+' app-owned logo reveal is the branded buffering indicator when available:
 '
 '   - retrievingBar (documented READ_WRITE field, an internal ProgressBar): the
 '     bottom bar shown while the stream first loads.
 '   - bufferingBar (documented READ_WRITE field, an internal ProgressBar): the
 '     bottom bar + percentage shown on a re-buffer.
 '
-' The only OFFICIAL way to kill all of them at once is enableUI = false, but that
-' also removes trick play, the pause screen, and BIF navigation — the whole native
-' chrome this screen depends on. So this suppresses the three internals directly
-' instead, leaving enableUI on.
+' Video.enableUI is disabled for playback because PlaybackControls replaces the
+' native transport surface. This targeted suppression is a guarded extra defense
+' for firmware that still exposes/repaints these internal buffer nodes.
 '
 ' Why it has to be re-run, not done once: the OS re-shows the bars and the wheel
 ' on EVERY buffer event. A single hide at play start is undone by the first
 ' re-buffer. So this runs at play start (from CustomizeVideoNode) AND from the
 ' state observer's "buffering" branch, per event.
 '
-' It only acts when a logo is present (HasLogo): with no logo the reveal never
-' shows, and a stream that shows NO buffering feedback at all is a certification
-' risk on slow connections. Without a logo the native indicators stay as the
-' fallback.
+' It only acts when a logo is present (HasLogo): with no logo there is no reveal,
+' so onVideoStateChanged paints a localized Buffering status instead.
 '
 ' Everything here is decoration and is guarded as decoration: a READ of a member
 ' the running OS lacks THROWS, so every field access is wrapped, and a missing
@@ -2278,7 +2370,7 @@ sub StartPlayback(url as string, streamFormat = "" as string, requestHeaders = i
     if m.video.HasField("enablePositionTracking") then m.video.enablePositionTracking = true
     ApplySubtitleIndex(content)
     m.video.content = content
-    m.video.SetFocus(true)
+    m.top.SetFocus(true)
 
     ' Play is asked for on the NEXT tick, not this one. Handing the node its
     ' content and its control in the same tick lets it act on `control` before it
@@ -2380,15 +2472,13 @@ end function
 ' here — see StartPlayback for why an unset format is not a safe default.
 
 ' Surface playback state on the status line for the grab-before-video resolve
-' phase and for failures: a broken stream is a message, not a silent black
-' frame. The native chrome owns everything once the platform has a stream.
+' phase and for failures: a broken stream is a message, not a silent black frame.
 sub onVideoStateChanged()
     if m.video = invalid then return
     state = m.video.state
     if state = invalid then return
     ' A picker left over from a paused play must not outlive that play. Closing
-    ' here also returns focus to the Video before the platform tears its chrome
-    ' down, so the next screen cannot inherit a focused invisible Group.
+    ' it here prevents a focused invisible Group from leaking into the next play.
     if state = "error" or state = "finished" or state = "stopped" then CloseSubtitlePicker()
     if state = "playing"
         m.hasPlayed = true
@@ -2424,20 +2514,35 @@ sub onVideoStateChanged()
         LogVideoError()
     else if state = "buffering"
         ' The platform's own buffering UI (wheel + bars) is suppressed in favor of
-        ' the app-owned reveal, so the pre-video indicators yield together: the
+        ' the app-owned reveal/status, so the pre-video indicators yield together:
         ' pulse freezes into the reveal pose, the "Loading subtitles x/n" line
-        ' goes, and the native wheel/bars come down so only the logo fill shows.
+        ' goes, and native wheel/bars come down so only app buffering feedback remains.
         ' By the time a play can reach buffering, the drain is over or has been
         ' reaped — nothing is still being waited on.
         StopPreVideoPulse()
         m.status.text = ""
         SuppressNativeBufferingUi()
-        if HasLogo() then m.bufferingGroup.visible = true
+        if m.playbackControls <> invalid and m.playbackControls.active
+            m.playbackControls.callFunc("HideControls")
+            m.top.SetFocus(true)
+        end if
+        if HasLogo()
+            m.bufferingGroup.visible = true
+        else
+            m.status.text = Lang("player", "buffering")
+        end if
     else if state = "paused"
         PublishWatchState()
+        if m.subtitlePickerOpen <> true and m.playbackControls <> invalid and not m.playbackControls.active
+            m.playbackControls.callFunc("ShowProgress")
+        end if
     else if state = "finished" or state = "stopped"
         HideBuffering()
         HideCustomSubtitles()
+    end if
+    if state = "error" or state = "finished" or state = "stopped"
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("HideControls")
+        m.top.SetFocus(true)
     end if
 end sub
 
@@ -2505,7 +2610,12 @@ end sub
 ' press routes nowhere else. Everything else falls through (Back reaches the
 ' stack → stop + save + pop).
 function OnKeyEvent(key as string, press as boolean) as boolean
-    if not press then return false
+    if not press
+        if (key = "rewind" or key = "fastforward") and m.playbackControls <> invalid
+            m.playbackControls.callFunc("StopTrickPlayHold")
+        end if
+        return false
+    end if
 
     if m.subtitlePickerOpen
         ' The picker component owns keys while open. This is a safety net in case
@@ -2518,8 +2628,75 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         if key = "back" then return false
         return true
     end if
+
+    if not m.hasPlayed
+        if key = "back" or key = "options" then return false
+        return true
+    end if
+
+    if key = "pause"
+        if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
+            m.playbackControls.callFunc("HandleTransportKey", key)
+        else
+            m.video.control = "pause"
+            if m.playbackControls <> invalid
+                if m.playbackControls.active
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                else
+                    m.playbackControls.callFunc("ShowProgress")
+                end if
+            end if
+        end if
+        return true
+    else if key = "play"
+        if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "progress"
+            m.playbackControls.callFunc("HandleTransportKey", key)
+        else
+            m.video.control = "resume"
+            if m.playbackControls <> invalid
+                if m.playbackControls.active
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                else
+                    m.playbackControls.callFunc("ShowProgress")
+                end if
+            end if
+        end if
+        return true
+    else if key = "rewind" or key = "fastforward"
+        if m.playbackControls <> invalid
+            delta = -1
+            if key = "fastforward" then delta = 1
+            m.playbackControls.callFunc("BeginTrickPlay", delta)
+        end if
+        return true
+    end if
+
+    ' The top screen owns input while the controls are hidden. The focused
+    ' PlaybackControls component handles all directional navigation when shown.
+    if key = "back" or key = "options" then return false
+    if m.playbackControls <> invalid and m.playbackControls.active then return false
+    if key = "OK"
+        videoState = m.video.state
+        if videoState = "playing" then m.video.control = "pause"
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        return true
+    else if key = "left" or key = "right"
+        PauseVideoForControls()
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        return true
+    else if key = "up" or key = "down"
+        PauseVideoForControls()
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowActions", 0)
+        return true
+    end if
     return false
 end function
+
+sub PauseVideoForControls()
+    if m.video = invalid then return
+    videoState = m.video.state
+    if videoState = "playing" then m.video.control = "pause"
+end sub
 
 ' The buffering logo tracks Video.bufferingStatus for real: percentage (0-100)
 ' is "% buffering complete", reported on every segment fetch, so the left-to-right
@@ -2531,6 +2708,8 @@ sub onBufferingStatusChanged()
     status = m.video.bufferingStatus
     if status = invalid
         HideBuffering()
+        videoState = m.video.state
+        if videoState = "buffering" then m.status.text = ""
         return
     end if
     pct = status.percentage
@@ -2610,6 +2789,7 @@ sub ResetVideoNode()
     if m.video = invalid then return
     m.video.control = "stop"
     m.video.content = invalid
+    if m.video.HasField("enableUI") then m.video.enableUI = true
     ClearSubtitleTrack()
     CancelCustomSubtitles()
     HideBuffering()

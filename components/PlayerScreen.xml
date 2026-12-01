@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="PlayerScreen" extends="Screen">
-    <!-- Minimal player pushed from StreamsScreen with { stream, serverAddress,
-         metaType, metaId, videoId, season, episode, position, name, poster,
-         logo, ... }. The stream is resolved here (logo pulse while the torrent
-         engine warms up), then playback runs on Roku's native player chrome —
-         the pause screen, seek/trick-play, and Options/captions dialog belong
-         to the platform. Pops on Back and records the watched position through
-         LibraryStore.SetPosition. The buffering logo is the one branded piece
-         that stays.
+    <!-- Player pushed from StreamsScreen with { stream, serverAddress, metaType,
+         metaId, videoId, season, episode, position, name, poster, logo, ... }.
+         The Video node remains the playback engine, while PlaybackControls owns
+         transport navigation and the existing picker owns subtitles/audio.
+         Roku's fullscreen Options/captions dialog remains native. Pops on Back
+         and records the watched position through LibraryStore.SetPosition.
          A static child of MainScene, reused across plays: OnBackPressed only
          records the position and declines, the stack pops, and OnExit cancels
          the resolve and sends the Video node a plain stop. The node survives the
@@ -41,6 +39,9 @@
             height="1080"
             enableUI="true"
             enableTrickPlay="true" />
+
+        <!-- App-owned transport surface is above the video but below captions. -->
+        <PlaybackControls id="playbackControls" />
 
         <!-- Custom subtitle renderer. It is a sibling AFTER the Video so it
              paints above the stream, but has no focusable child: every remote

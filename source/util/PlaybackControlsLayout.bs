@@ -1,0 +1,64 @@
+' Single tuning point for the custom player controls. Components consume these
+' values rather than carrying independent screen coordinates or style constants.
+function PlaybackControlsLayout() as object
+    return {
+        screen: { width: 1920, height: 1080 }
+        scrim: { x: 0, y: 560, width: 1920, height: 520, uri: "pkg:/images/player_controls_scrim.png" }
+        ' x is the desired visible-image edge; PlaybackControls compensates for
+        ' Poster scaleToFit letterboxing using the loaded bitmap dimensions.
+        logo: { x: 150, y: 580, width: 560, height: 200 }
+        actions: {
+            count: 3
+            x: 150
+            diameter: 76
+            gap: 38
+            centerY: 842
+            labelWidth: 260
+            labelHeight: 34
+            labelGap: 12
+            iconSize: 42
+            animationSeconds: 0.22
+            logoFadeSeconds: 0.22
+            normalCircle: "pkg:/images/player_action_circle.png"
+            focusCircle: "pkg:/images/player_action_circle_focus.png"
+            replayIcon: "pkg:/images/replay.png"
+            subtitlesIcon: "pkg:/images/subtitles.png"
+            subtitlesFocusIcon: "pkg:/images/subtitles_filled_focus.png"
+            audioIcon: "pkg:/images/audio_track.png"
+            audioFocusIcon: "pkg:/images/audio_track_focus.png"
+        }
+        progress: {
+            compact: { x: 150, y: 963, width: 1620, height: 4 }
+            focused: { x: 120, y: 958, width: 1680, height: 8 }
+            knobSize: 30
+            animationSeconds: 0.24
+            timeY: 1016
+            timeHeight: 30
+            timeFadeInSeconds: 0.20
+            timeFadeOutSeconds: 0.16
+            seekRepeatSeconds: 0.25
+            timeLeftX: 120
+            timeLeftWidth: 300
+            timeRightX: 1500
+            timeRightWidth: 300
+            seekStepSeconds: 10
+        }
+        trickPlay: {
+            x: 840
+            y: 862
+            width: 240
+            height: 72
+            iconX: 40
+            iconY: 18
+            iconSize: 36
+            speedX: 100
+            speedWidth: 92
+            speedFont: "font:MediumBoldSystemFont"
+            repeatSeconds: 0.25
+            timelineSecondsPerSecond: [60, 180, 540]
+            backgroundImage: "pkg:/images/player_trickplay_pill.png"
+            forwardImage: "pkg:/images/fastforward.png"
+            rewindImage: "pkg:/images/rewind.png"
+        }
+    }
+end function
