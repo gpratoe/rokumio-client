@@ -2668,6 +2668,9 @@ sub SetCaptionMode(mode as string)
     if not m.video.HasField("globalCaptionMode") then return
     value = "Off"
     if LCase(mode) = "on" then value = "On"
+    currentMode = ""
+    if m.video.globalCaptionMode <> invalid then currentMode = m.video.globalCaptionMode.ToStr()
+    if currentMode = value then return
     m.video.globalCaptionMode = value
 end sub
 
@@ -2679,6 +2682,9 @@ sub SelectSubtitleTrack(trackName as string)
     if m.video = invalid then return
     if not m.video.HasField("subtitleTrack") then return
     if trackName = "" then return
+    currentTrack = ""
+    if m.video.subtitleTrack <> invalid then currentTrack = m.video.subtitleTrack.ToStr()
+    if currentTrack = trackName then return
     m.video.subtitleTrack = trackName
 end sub
 
