@@ -11,7 +11,7 @@ function SubtitleDelayMinSeconds() as float
 end function
 
 function SubtitleDelayMaxSeconds() as float
-    return 10.0
+    return 30.0
 end function
 
 function SubtitleDelayClamp(seconds as dynamic) as float

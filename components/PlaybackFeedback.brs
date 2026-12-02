@@ -31,9 +31,10 @@ sub init()
         m.icon.blendColor = Theme().textWhite
     end if
     if m.label <> invalid
-        m.label.width = m.layout.diameter
+        labelWidth = 220
+        m.label.width = labelWidth
         m.label.height = m.layout.diameter
-        m.label.translation = [0, 0]
+        m.label.translation = [Int((m.layout.diameter - labelWidth) / 2), 0]
         m.label.color = Theme().textWhite
         m.label.visible = false
     end if

@@ -3,7 +3,7 @@ sub Test_SubtitleSync_DelayClamp()
     Harness_Equal(SubtitleDelayClamp(0), 0.0, "zero delay")
     Harness_Equal(SubtitleDelayClamp(1.26), 1.25, "positive delay snaps to 0.25s")
     Harness_Equal(SubtitleDelayClamp(-1.26), -1.25, "negative delay snaps to 0.25s")
-    Harness_Equal(SubtitleDelayClamp(99), 10.0, "large positive delay clamps")
+    Harness_Equal(SubtitleDelayClamp(99), 30.0, "large positive delay clamps")
     Harness_Equal(SubtitleDelayClamp(-99), -10.0, "large negative delay clamps")
     Harness_Equal(SubtitleDelayClamp(invalid), 0.0, "invalid delay defaults to zero")
 end sub
@@ -12,7 +12,7 @@ sub Test_SubtitleSync_DelayStep()
     Harness_Suite("Subtitle delay steps by 0.25s in both directions")
     Harness_Equal(SubtitleDelayStep(0, 1), 0.25, "step up from zero")
     Harness_Equal(SubtitleDelayStep(0, -1), -0.25, "step down from zero")
-    Harness_Equal(SubtitleDelayStep(10.0, 1), 10.0, "step up clamps at max")
+    Harness_Equal(SubtitleDelayStep(30.0, 1), 30.0, "step up clamps at max")
     Harness_Equal(SubtitleDelayStep(-10.0, -1), -10.0, "step down clamps at min")
 end sub
 
