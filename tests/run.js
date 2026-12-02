@@ -2977,10 +2977,10 @@ function checkSubtitleMergeContract() {
     }
     if (!reapAt) {
         err('PlayerScreen.onSubtitleResult never reaps the subtitle task — a finished task node would stay in the tree for the life of the screen');
-    } else if (resultAt && !/if\s+result\s*=\s*invalid\s+then\s+return/.test(onResult)) {
+    } else if (resultAt && !/if\s+result\s*=\s*invalid[^\n]*then\s+return/.test(onResult)) {
         err('PlayerScreen.onSubtitleResult reaps without declining an empty result — the alwaysNotify notification arrives while the request is in flight, so this destroys the real result (the same defect that ate the add-on sync result)');
     } else if (resultAt && reapAt) {
-        const bail = /if\s+result\s*=\s*invalid\s+then\s+return/.exec(onResult);
+        const bail = /if\s+result\s*=\s*invalid[^\n]*then\s+return/.exec(onResult);
         if (bail && reapAt.index < bail.index) {
             err('PlayerScreen.onSubtitleResult reaps BEFORE declining an empty result — the node is unobserved and removed while the worker is still running, so the real result can never land');
         }
@@ -6471,7 +6471,7 @@ function checkCustomSubtitleRendererContract() {
     const checkEarlyEmptyResult = (handlerName, slot) => {
         const handler = body(handlerName);
         const readAt = handler.indexOf('result = task.result');
-        const bail = /if\s+result\s*=\s*invalid\s+then\s+return/.exec(handler);
+        const bail = /if\s+result\s*=\s*invalid[^\n]*then\s+return/.exec(handler);
         const clearAt = handler.indexOf(`m.${slot} = invalid`);
         if (readAt === -1 || bail === null || clearAt === -1) {
             err(`PlayerScreen.${handlerName} no longer has the read/empty-guard/clear sequence for its alwaysNotify result`);

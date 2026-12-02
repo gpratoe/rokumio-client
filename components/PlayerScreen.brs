@@ -645,12 +645,10 @@ end sub
 ' cursor only ever moves forward, so a registry full of dead providers costs one
 ' request each and still terminates.
 '
-' Refused once playback has started: the result would have nowhere safe to go
-' (a track array written onto a playing node hangs the video), so asking is only
-' wasting the request.
+' Drain may continue after playback starts: onSubtitleResult merges late tracks
+' for the picker but does not write SubtitleTracks onto a playing Video node.
 sub LaunchSubtitleFetch()
     if m.subtitleParams = invalid then return
-    if m.playStarted then return
     if m.subtitleTask <> invalid then return
     if m.subtitleCandidates = invalid then return
     if m.subtitleCursor >= m.subtitleCandidates.Count() then return
@@ -672,7 +670,9 @@ sub LaunchSubtitleFetch()
     ' label, and the platform's buffering UI clears it when playback takes over.
     ' Leaving it standing at the end of a drain is what put a finished counter on
     ' screen for the whole of a torrent resolve.
-    m.status.text = Fill(Lang("player", "loadingSubtitles"), { loaded: m.subtitleCursor.ToStr(), total: m.subtitleCandidates.Count().ToStr() })
+    if not m.playStarted
+        m.status.text = Fill(Lang("player", "loadingSubtitles"), { loaded: m.subtitleCursor.ToStr(), total: m.subtitleCandidates.Count().ToStr() })
+    end if
 
     task = AsyncTask_Launch(m.top, "SubtitleLoaderTask", "onSubtitleResult", {
         addonAddress: address
@@ -774,15 +774,12 @@ sub onSubtitleResult()
     if task = invalid then return
     result = task.result
 
-    ' An empty result means "not yet", not "nothing to report": `result` is
-    ' alwaysNotify with no value, so it also notifies before this worker wrote
-    ' anything, and that notification is dispatched on the event loop — i.e. while
-    ' the request is still in flight. The task must stay assigned and observed
-    ' until a real answer lands; clearing it here would make the genuine result
-    ' hit the guard above and strand the merged tracks. See
-    ' AccountSyncCoordinator.onAddonResult for the same defect and the same fix.
-    if result = invalid then return
+    ' alwaysNotify can fire before the worker wrote a real answer. Ignore the
+    ' initial/default notification and keep the task observed. Every real
+    ' SubtitleLoaderTask result includes `ok`, so missing `ok` means "not ready".
+    if result = invalid or Type(result) <> "roAssociativeArray" or not result.DoesExist("ok") then return
 
+    asked = m.subtitleAsked
     m.subtitleTask = invalid
     AsyncTask_Reap(task, m.top, false)
 
@@ -809,7 +806,7 @@ sub onSubtitleResult()
     if result.reached = true then m.subtitleReached = m.subtitleReached + 1
 
     if not result.ok or result.subtitles = invalid or result.subtitles.Count() = 0
-        print "[subs] " ; RedactUrl(m.subtitleAsked) ; " gave nothing — kind=" ; kind ; " status=" ; status ; " attempts=" ; attempts ; " reached=" ; reached ; " raw=" ; raw ; " error=[" ; result.error ; "] merged so far: " ; have
+        print "[subs] " ; RedactUrl(asked) ; " gave nothing — kind=" ; kind ; " status=" ; status ; " attempts=" ; attempts ; " reached=" ; reached ; " raw=" ; raw ; " error=[" ; result.error ; "] merged so far: " ; have
 
         ' An empty list from a provider that DID answer is not a fault and gets no
         ' toast: the add-on was asked a well-formed question about this title and
@@ -822,7 +819,7 @@ sub onSubtitleResult()
         ' for one add-on's answer. Say which add-on could not be reached, in terms
         ' the user would recognise — a URL on a toast reads as noise.
         if not result.ok and (kind = "retry" or kind = "server") then
-            name = SubtitleProviderName(m.subtitleAsked)
+            name = SubtitleProviderName(asked)
             if name = "" then
                 Notify(Lang("player", "subtitlesOneUnreachable"), "error")
             else
@@ -890,7 +887,7 @@ sub onSubtitleResult()
         ' a mid-play mutation, and that mutation is what hangs a running video
         ' (buffers forever, or fills and never renders). The next play re-asks
         ' every provider anyway, so nothing is lost permanently.
-        print "[subs] DROPPED " ; raw ; " track(s) from " ; RedactUrl(m.subtitleAsked) ; " — playback had already started, and a track array written mid-play hangs the player"
+        print "[subs] merged " ; raw ; " track(s) from " ; RedactUrl(asked) ; " post-play for picker; not written to content node mid-play"
         m.subtitlePickerTracks = BuildSubtitlePickerTracks()
         ConfigurePlaybackControls()
         RefreshOpenSubtitlePickerData()
@@ -898,7 +895,7 @@ sub onSubtitleResult()
     picked = SelectedSubtitleTrack()
     usable = "none"
     if picked <> "" then usable = "ok"
-    print "[subs] LANDED " ; raw ; " from " ; RedactUrl(m.subtitleAsked) ; " on attempt " ; attempts ; "/3 — merged " ; have ; " + " ; raw ; " = " ; m.subtitleTracks.Count() ; ", picked index " ; m.subtitleIndex ; " (url " ; usable ; ")"
+    print "[subs] LANDED " ; raw ; " from " ; RedactUrl(asked) ; " on attempt " ; attempts ; "/3 — merged " ; have ; " + " ; raw ; " = " ; m.subtitleTracks.Count() ; ", picked index " ; m.subtitleIndex ; " (url " ; usable ; ")"
 
     ' The drain is done (no candidates left) and the tracks are on the content
     ' node: release a play that was holding for exactly this.
@@ -2950,10 +2947,10 @@ end sub
 ' and the budget is what ends it if the drain never does.
 '
 ' The budget is spent or the drain drained: either way this ends with exactly
-' one `control = "play"`. A spent budget also reaps the drain (CancelSubtitles
-' unobserves the task, so a late result can never arrive and can never be
-' written mid-play), and the play is flagged started so any result that does
-' somehow land afterwards is refused rather than applied.
+' one `control = "play"`. A spent budget releases playback but does NOT cancel
+' the drain: providers may still respond and their tracks are merged for the
+' subtitle picker, but onSubtitleResult will not write SubtitleTracks onto a
+' playing Video node mid-play.
 sub onPlayKickFire()
     if not m.playArmed then return
     m.playArmed = false
@@ -2970,8 +2967,8 @@ sub onPlayKickFire()
             return
         end if
         ' No timer, no way to wait for it: fall through and play.
-    else if m.subtitleHoldTicks >= m.subtitleHoldMaxTicks
-        CancelSubtitles()
+    else if m.subtitleHoldTicks >= m.subtitleHoldMaxTicks and SubtitlesStillDraining()
+        print "[subs] subtitle hold budget spent; starting playback and continuing drain for picker"
     end if
     m.playStarted = true
     StopPreVideoPulse()
