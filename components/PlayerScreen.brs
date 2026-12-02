@@ -72,6 +72,7 @@ sub init()
     m.playbackControlsCaptionsSuppressed = false
     m.playbackControlsVideoCaptionsSuppressed = false
     m.playbackControlsPreviousSuppressCaptions = false
+    InitTorrentStats()
     InitPlaybackControls()
 
     ' Observed here rather than in CreateVideo: this screen is a static child
@@ -182,6 +183,7 @@ function OnEnter(params as object) as void
     ' to happen HERE and not in StartPlayback: StartSubtitles runs from this
     ' function, before the resolve returns, and would already be refused.
     m.playStarted = false
+    SetupTorrentStats(params)
     ' The status line is cleared here, not left to the first onVideoStateChanged.
     ' "playing" is the only branch that clears it (see below), and a stream that
     ' cannot resolve never reaches it — so without this, a dead source's message
@@ -1758,6 +1760,152 @@ sub InitSubtitlePicker()
     m.subtitlePicker.ObserveField("delayChanged", "onSubtitlePickerDelayChanged")
 end sub
 
+sub InitTorrentStats()
+    m.torrentStatsLabel = m.top.FindNode("torrentStatsLabel")
+    m.torrentStatsTimer = m.top.FindNode("torrentStatsTimer")
+    m.torrentStatsTask = invalid
+    m.torrentStatsIsTorrent = false
+    m.torrentStatsServerAddress = ""
+    m.torrentStatsInfoHash = ""
+    m.torrentStatsFileIdx = -1
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.color = Theme().textSecondary
+        m.torrentStatsLabel.visible = false
+    end if
+    if m.torrentStatsTimer <> invalid
+        m.torrentStatsTimer.ObserveField("fire", "onTorrentStatsTimer")
+    end if
+end sub
+
+sub SetupTorrentStats(params as object)
+    StopTorrentStats()
+    m.torrentStatsIsTorrent = false
+    m.torrentStatsServerAddress = ""
+    m.torrentStatsInfoHash = ""
+    m.torrentStatsFileIdx = -1
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.text = ""
+        m.torrentStatsLabel.visible = false
+    end if
+    if params = invalid then return
+    stream = params.stream
+    serverAddress = ""
+    if params.serverAddress <> invalid then serverAddress = params.serverAddress.ToStr().Trim()
+    if stream = invalid or Type(stream) <> "roAssociativeArray" then return
+    infoHash = ""
+    if stream.DoesExist("infoHash") and stream.infoHash <> invalid then infoHash = stream.infoHash.ToStr().Trim()
+    if infoHash = "" or serverAddress = "" then return
+    fileIdx = -1
+    if stream.DoesExist("fileIdx") and stream.fileIdx <> invalid
+        try
+            fileIdx = Int(stream.fileIdx)
+        catch e
+            fileIdx = -1
+        end try
+    end if
+    if fileIdx < 0 then fileIdx = -1
+
+    m.torrentStatsIsTorrent = true
+    m.torrentStatsServerAddress = serverAddress
+    m.torrentStatsInfoHash = infoHash
+    m.torrentStatsFileIdx = fileIdx
+    UpdateTorrentStatsVisibility()
+    RequestTorrentStats()
+    if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "start"
+end sub
+
+sub StopTorrentStats()
+    if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "stop"
+    if m.torrentStatsTask <> invalid
+        task = m.torrentStatsTask
+        m.torrentStatsTask = invalid
+        task.UnobserveField("result")
+        if task.state = "run" then task.control = "stop"
+    end if
+end sub
+
+sub RequestTorrentStats()
+    if not m.torrentStatsIsTorrent then return
+    if m.torrentStatsServerAddress = "" or m.torrentStatsInfoHash = "" then return
+    if m.torrentStatsTask <> invalid and m.torrentStatsTask.state = "run" then return
+    task = CreateObject("roSGNode", "TorrentStatsTask")
+    task.serverAddress = m.torrentStatsServerAddress
+    task.infoHash = m.torrentStatsInfoHash
+    task.fileIdx = m.torrentStatsFileIdx
+    task.ObserveField("result", "onTorrentStatsResult")
+    m.torrentStatsTask = task
+    task.control = "run"
+end sub
+
+sub onTorrentStatsTimer()
+    UpdateTorrentStatsVisibility()
+    if TorrentStatsShouldShow() then RequestTorrentStats()
+end sub
+
+function TorrentStatsShouldShow() as boolean
+    if m.torrentStatsIsTorrent <> true then return false
+    if m.playbackControls <> invalid and m.playbackControls.active = true then return true
+    if m.hasPlayed <> true then return true
+    return false
+end function
+
+sub UpdateTorrentStatsVisibility()
+    if m.torrentStatsLabel = invalid then return
+    m.torrentStatsLabel.visible = TorrentStatsShouldShow() and m.torrentStatsLabel.text <> ""
+end sub
+
+sub onTorrentStatsResult()
+    task = m.torrentStatsTask
+    if task = invalid then return
+    result = task.result
+    if result = invalid then return
+    task.UnobserveField("result")
+    m.torrentStatsTask = invalid
+    if result.ok <> true then return
+    peersText = "--"
+    speedText = "--"
+    if result.peers <> invalid then peersText = Fill(Lang("player", "torrentPeers"), { count: result.peers.ToStr().Trim() })
+    if result.downloadSpeed <> invalid then speedText = FormatTorrentSpeed(result.downloadSpeed)
+    progressText = ""
+    if result.streamProgress <> invalid
+        progress = 0.0
+        try
+            progress = Val(result.streamProgress.ToStr())
+        catch e
+            progress = 0.0
+        end try
+        if progress < 0 then progress = 0.0
+        if progress > 1 then progress = 1.0
+        progressText = Int(progress * 100 + 0.5).ToStr() + "%"
+    end if
+    if m.torrentStatsLabel <> invalid
+        labelText = peersText + "  •  " + speedText
+        if progressText <> "" then labelText = labelText + "  •  " + progressText
+        m.torrentStatsLabel.text = labelText
+    end if
+    UpdateTorrentStatsVisibility()
+end sub
+
+function FormatTorrentSpeed(bytesPerSecond as dynamic) as string
+    bps = 0.0
+    try
+        bps = Val(bytesPerSecond.ToStr())
+    catch e
+        bps = 0.0
+    end try
+    if bps < 0 then bps = 0.0
+    kb = 1024.0
+    mb = kb * 1024.0
+    if bps >= mb
+        value = Int((bps / mb) * 10 + 0.5) / 10.0
+        return value.ToStr() + " MB/s"
+    else if bps >= kb
+        value = Int((bps / kb) * 10 + 0.5) / 10.0
+        return value.ToStr() + " KB/s"
+    end if
+    return Int(bps).ToStr() + " B/s"
+end function
+
 sub InitPlaybackControls()
     m.playbackControls = m.top.FindNode("playbackControls")
     if m.playbackControls = invalid then return
@@ -1769,6 +1917,8 @@ end sub
 sub onPlaybackControlsActiveChanged()
     if m.playbackControls = invalid then return
     controlsVisible = (m.playbackControls.active = true)
+    UpdateTorrentStatsVisibility()
+    if TorrentStatsShouldShow() then RequestTorrentStats()
     if controlsVisible
         if m.playbackControlsCaptionsSuppressed <> true
             m.playbackControlsCaptionsSuppressed = true
@@ -2857,6 +3007,7 @@ sub onVideoStateChanged()
         m.status.text = ""
         HideBuffering()
         if not hadPlayed then RenderSubtitleAt(CurrentVideoPosition())
+        UpdateTorrentStatsVisibility()
     else if state = "error" and m.hasPlayed = true and not NotPlayableOnDevice() and m.recoverCount < STALL_MAX_RECOVERIES()
         ' Mid-play failure of a stream that was already playing: almost always
         ' the connection to the host dropping. Reopen at the last good position
@@ -3180,6 +3331,12 @@ sub ResetVideoNode()
     ' static screen; close here as well so no cross-play path can leave the
     ' hidden picker holding focus or its stale language rows on screen.
     CloseSubtitlePicker()
+    StopTorrentStats()
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.text = ""
+        m.torrentStatsLabel.visible = false
+    end if
+    m.torrentStatsIsTorrent = false
     if m.stallWatch <> invalid then m.stallWatch.control = "stop"
     if m.recoverKick <> invalid then m.recoverKick.control = "stop"
     ResetRecovery()

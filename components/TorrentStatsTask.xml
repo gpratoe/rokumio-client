@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="TorrentStatsTask" extends="Task">
+    <interface>
+        <field id="serverAddress" type="string" value="" />
+        <field id="infoHash" type="string" value="" />
+        <field id="fileIdx" type="integer" value="-1" />
+        <field id="result" type="assocarray" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/stores/Transport.bs" />
+    <script type="text/brightscript" uri="pkg:/components/TorrentStatsTask.brs" />
+</component>

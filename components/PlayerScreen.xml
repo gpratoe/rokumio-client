@@ -120,6 +120,15 @@
         </Group>
 
         <PlaybackFeedback id="playbackFeedback" />
+        <Label
+            id="torrentStatsLabel"
+            translation="[40, 40]"
+            width="1840"
+            height="36"
+            horizAlign="right"
+            font="font:SmallBoldSystemFont"
+            visible="false" />
+        <Timer id="torrentStatsTimer" duration="2" repeat="true" />
         <SubtitlePicker id="subtitlePicker" />
 
         <Label
