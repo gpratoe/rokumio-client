@@ -39,7 +39,7 @@
             id="video"
             width="1920"
             height="1080"
-            enableUI="true"
+            enableUI="false"
             enableTrickPlay="true" />
 
         <!-- App-owned transport surface is above the video but below captions. -->
