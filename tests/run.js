@@ -122,6 +122,7 @@ const transpiled = [
     path.join(stagingDir, 'source', 'stores', 'LibraryStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'StremioApiStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'PlaybackStore.brs'),
+    path.join(stagingDir, 'source', 'util', 'SubtitleLanguages.brs'),
     path.join(stagingDir, 'source', 'stores', 'SubtitlesStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'ServerSettingsStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'WatchedCodec.brs'),
@@ -136,7 +137,7 @@ const transpiled = [
     path.join(stagingDir, 'source', 'util', 'AddonJson.brs'),
     path.join(stagingDir, 'source', 'util', 'SubtitleCues.brs'),
     path.join(stagingDir, 'source', 'util', 'CaptionStyle.brs'),
-    path.join(stagingDir, 'source', 'util', 'SubtitleLanguages.brs')
+    path.join(stagingDir, 'source', 'util', 'SubtitleSession.brs')
 ];
 
 function checkDeferredVideoPlayContract() {
@@ -2931,21 +2932,13 @@ function checkSubtitleMergeContract() {
         err('PlayerScreen.onSubtitleResult no longer appends with m.subtitleTracks.Push(track) — tracks must accumulate across providers, and the merge is the whole point');
     }
 
-    // 2. The default pick happens once. A PickTrack call outside the firstTracks
-    //    branch renumbers the list under the user on every provider that answers.
-    const pick = /m\.subtitleIndex\s*=\s*m\.(?:subtitleStorePicker|subtitlePicker)\.PickTrack\(/.exec(onResult);
-    if (!pick) {
-        err('PlayerScreen.onSubtitleResult no longer picks a default track — nothing would ever be selected, only listed');
-    } else {
-        if (!/firstTracks/.test(onResult)) {
-            err('PlayerScreen.onSubtitleResult re-picks the default on every provider — the pick must be gated on the first merge that yields tracks, or later providers renumber the list under the user\'s existing selection');
-        } else {
-            // The pick must be INSIDE the firstTracks guard, not merely near it.
-            const guard = /if\s+firstTracks\s+then[^\n]*PickTrack\(/.test(onResult);
-            if (!guard) {
-                err('PlayerScreen.onSubtitleResult does not gate the PickTrack call on firstTracks — a pick per provider renumbers an append-only list and silently switches the user to a different caption');
-            }
-        }
+    // 2. The default pick happens once, on the first merged tracks. It must be
+    //    gated by firstTracks so later providers cannot renumber/switch an
+    //    already selected caption.
+    const hasAutoPick = /if\s+firstTracks\s+then\s+ApplyAutoSubtitleSelection\(\)/.test(onResult);
+    const hasLegacyPick = /if\s+firstTracks\s+then[^\n]*PickTrack\(/.test(onResult);
+    if (!hasAutoPick && !hasLegacyPick) {
+        err('PlayerScreen.onSubtitleResult no longer auto-selects a default subtitle on first tracks — default subtitle preference selection is missing or not gated on firstTracks');
     }
 
     // 3. The drain must continue after a provider SUCCEEDS, not only after one
@@ -4893,7 +4886,7 @@ function checkStoreAddonValueContract() {
         ['AddonsStore.bs', /if record = invalid or not m\.HasText\(record\.id\) then return false/, 'AddonsStore.Register no longer guards record.id'],
         ['PlaybackStore.bs', /url = m\.AsText\(stream\.url\)/, 'PlaybackStore.ResolvePlayback no longer reads stream.url through AsText — Trim on a non-string add-on value throws out of the play handler'],
         ['PlaybackStore.bs', /return m\.AsText\(stream\.infoHash\)/, 'PlaybackStore.StreamInfoHash no longer reads stream.infoHash through AsText — ToStr on a container throws'],
-        ['SubtitlesStore.bs', /if not m\.HasText\(track\.lang\) then return ""[\s\S]*?return LCase\(track\.lang\.Trim\(\)\)/, 'SubtitlesStore.TrackLang no longer guards track.lang — Trim/Lcase on a non-string add-on value throws out of the player'],
+        ['SubtitlesStore.bs', /if not m\.HasText\(track\.lang\) then return ""[\s\S]*?SubtitleLanguageInfo\(track\)[\s\S]*?return key/, 'SubtitlesStore.TrackLang no longer guards track.lang or normalizes it canonically — a non-string add-on value throws out of the player'],
         ['SubtitlesStore.bs', /function HasText\(value as dynamic\) as boolean/, 'SubtitlesStore.bs no longer defines HasText()'],
     ];
     for (const [file, pattern, message] of mustCall) {

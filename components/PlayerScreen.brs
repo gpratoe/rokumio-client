@@ -65,6 +65,7 @@ sub init()
     t = Theme()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
+    m.subtitleSession = SubtitleSession()
 
     InitCustomSubtitles()
     InitSubtitlePicker()
@@ -99,6 +100,8 @@ sub init()
     m.subtitleReached = 0
     m.subtitleTried = 0
     m.subtitleStorePicker = SubtitlesStore(invalid)
+    m.subtitleApplyingAuto = false
+    m.audioApplyingAuto = false
 
     ' Custom subtitle renderer state. CaptionStyle.bs supplies the look, the cue
     ' Task supplies one parsed track, and the position observer decides which
@@ -471,8 +474,13 @@ sub StartSubtitles(params as object)
     ' A merge is append-only, so it has to start from nothing. Reusing the
     ' previous play's tracks would mix two videos' captions into one list and
     ' leave m.subtitleIndex pointing into the older half.
+    m.subtitleSession.ResetForPlay()
     m.subtitleTracks = invalid
     m.subtitleIndex = -1
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    CancelCustomSubtitles()
 
     m.subtitleParams = { metaType: params.metaType, videoId: params.videoId }
     m.subtitleCandidates = SubtitlesAddresses(m.stores.addons.callFunc("AddonsGetAll"))
@@ -853,14 +861,15 @@ sub onSubtitleResult()
         return
     end if
 
-    ' First tracks of this play? Then this is the one provider whose preference
-    ' wins the default pick.
+    ' First tracks of this play? Then this is the first chance to auto-select
+    ' based on Roku system subtitle preference. Embedded tracks are preferred
+    ' over add-ons when both match.
     firstTracks = m.subtitleTracks = invalid or m.subtitleTracks.Count() = 0
     if m.subtitleTracks = invalid then m.subtitleTracks = []
     for each track in result.subtitles
         m.subtitleTracks.Push(track)
     end for
-    if firstTracks then m.subtitleIndex = m.subtitleStorePicker.PickTrack(m.subtitleTracks, DeviceLocale())
+    if firstTracks then ApplyAutoSubtitleSelection()
 
     ' Everyone ranked is still worth asking, even though the list already has
     ' tracks in it.
@@ -1384,7 +1393,7 @@ sub onSubtitleCueResult()
     m.subtitleCues = result.cues
     m.activeCueIndex = -1
     UpdateCaptionFontForSubtitle()
-    if not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
+    if m.subtitleSession <> invalid and m.subtitleSession.hasPlayed and not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
 end sub
 
 ' The renderer has no clock of its own: video.position is the clock, including
@@ -1452,7 +1461,31 @@ sub onSubtitleTrackChanged()
     if m.video = invalid then return
     if not m.video.HasField("subtitleTrack") then return
     trackName = CurrentSubtitleTrack()
+    if not m.subtitleApplyingAuto and m.playStarted and not m.subtitleSession.subtitleUserSelected
+        currentSource = m.subtitlePickerSelectedSource
+        currentName = m.subtitlePickerSelectedTrackName
+        if trackName = "" and currentSource = "off"
+            ' no-op state change
+        else if trackName <> "" and currentName = trackName
+            ' matches current selection; likely programmatic
+        else
+            m.subtitleSession.subtitleUserSelected = true
+        end if
+    end if
     if trackName = ""
+        ' Addon subtitles are app-managed with globalCaptionMode Off and no
+        ' video.subtitleTrack; an empty video.subtitleTrack is expected there.
+        if m.subtitlePickerSelectedSource = "addon" and m.subtitlePickerSelectedTrackName <> ""
+            if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+                m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+                m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+                m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
+                m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
+                m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+            end if
+            UpdateCaptionFontForSubtitle()
+            return
+        end if
         m.subtitleIndex = -1
         m.subtitlePickerSelectedSource = "off"
         m.subtitlePickerSelectedTrackName = ""
@@ -1504,6 +1537,11 @@ end function
 
 sub RenderSubtitleAt(position as dynamic)
     if m.subtitleOverlay = invalid then return
+    if m.subtitleSession = invalid then return
+    if not m.subtitleSession.hasPlayed
+        HideCustomSubtitles()
+        return
+    end if
     if NativeCaptionsOn()
         HideCustomSubtitles()
         return
@@ -1939,6 +1977,7 @@ end sub
 sub onAudioTracksChanged()
     m.audioTrackOptions = BuildAudioTrackOptions()
     ConfigurePlaybackControls()
+    ApplyAutoAudioSelection()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         if m.video <> invalid and m.video.HasField("availableAudioTracks")
             m.subtitlePicker.audioTracks = m.video.availableAudioTracks
@@ -1947,6 +1986,14 @@ sub onAudioTracksChanged()
 end sub
 
 sub onAudioTrackChanged()
+    if not m.audioApplyingAuto and m.playStarted and not m.subtitleSession.audioUserSelected
+        currentTrack = CurrentAudioTrack()
+        if currentTrack <> "" and currentTrack = m.subtitleSession.audioAutoSelectedTrack
+            ' likely programmatic auto-selection
+        else
+            m.subtitleSession.audioUserSelected = true
+        end if
+    end if
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
     end if
@@ -1955,6 +2002,7 @@ end sub
 sub onAvailableSubtitleTracksChanged()
     m.subtitlePickerTracks = BuildSubtitlePickerTracks()
     ConfigurePlaybackControls()
+    ApplyAutoSubtitleSelection()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
     end if
@@ -2161,6 +2209,173 @@ function RebuildSubtitleLanguageGroups() as object
 end function
 
 
+function PreferredSubtitleLangKey(preferredLang as dynamic) as string
+    if preferredLang = invalid then return ""
+    value = SubtitleTextValue(preferredLang)
+    if value = "" then return ""
+    info = SubtitleLanguageGroupInfo({ lang: value })
+    if info = invalid or not info.DoesExist("key") then return ""
+    key = LCase(SubtitleTextValue(info.key))
+    if key = "" or key = "unknown" then return ""
+    return key
+end function
+
+function FindPreferredEmbeddedSubtitleTrack(preferredKey as string) as string
+    if preferredKey = "" then return ""
+    if m.video = invalid or not m.video.HasField("availableSubtitleTracks") then return ""
+    available = m.video.availableSubtitleTracks
+    if available = invalid or Type(available) <> "roArray" then return ""
+    for each track in available
+        trackName = NativeSubtitleTrackName(track)
+        if trackName = "" then continue for
+        if IsAddonSubtitleTrackName(trackName) then continue for
+        langCode = NativeSubtitleTrackLanguage(track)
+        trackKey = PreferredSubtitleLangKey(langCode)
+        if trackKey = "" and track <> invalid and Type(track) = "roAssociativeArray"
+            ' Fallback to description/language label when language code is missing.
+            trackKey = PreferredSubtitleLangKey(NativeSubtitleTrackDescription(track))
+        end if
+        if trackKey = preferredKey then return trackName
+    end for
+    return ""
+end function
+
+function FindPreferredAddonSubtitleIndex(preferredKey as string) as integer
+    if preferredKey = "" then return -1
+    if m.subtitleTracks = invalid or Type(m.subtitleTracks) <> "roArray" then return -1
+    for i = 0 to m.subtitleTracks.Count() - 1
+        track = m.subtitleTracks[i]
+        trackKey = ""
+        if track <> invalid and Type(track) = "roAssociativeArray"
+            trackKey = PreferredSubtitleLangKey(track.LookupCI("lang"))
+            if trackKey = "" then trackKey = PreferredSubtitleLangKey(track.LookupCI("langName"))
+        end if
+        if trackKey = preferredKey then return i
+    end for
+    return -1
+end function
+
+sub ApplySubtitleSelection(selection as object, auto as boolean)
+    if selection = invalid then selection = { source: "off", trackName: "", addonIndex: -1 }
+    source = "off"
+    if selection.DoesExist("source") and selection.source <> invalid then source = LCase(selection.source.ToStr())
+    trackName = ""
+    if selection.DoesExist("trackName") and selection.trackName <> invalid then trackName = selection.trackName.ToStr()
+    addonIndex = -1
+    if selection.DoesExist("addonIndex") and selection.addonIndex <> invalid then addonIndex = Int(selection.addonIndex)
+
+    if source = "embedded" and trackName <> ""
+        if m.subtitlePickerSelectedSource = "embedded" and m.subtitlePickerSelectedTrackName = trackName
+            return
+        end if
+        m.subtitleIndex = -1
+        m.subtitlePickerSelectedSource = "embedded"
+        m.subtitlePickerSelectedTrackName = trackName
+        m.subtitleDelaySeconds = 0.0
+        SelectSubtitleTrack(trackName)
+        SetCaptionMode("On")
+        LoadSubtitleCues("")
+        HideCustomSubtitles()
+        UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
+        return
+    end if
+
+    if source = "addon" and addonIndex >= 0 and m.subtitleTracks <> invalid and addonIndex < m.subtitleTracks.Count()
+        addonTrack = m.subtitleTracks[addonIndex]
+        addonUrl = RawSubtitleUrl(addonTrack)
+        if addonUrl <> "" and trackName = "" then trackName = addonUrl
+        if addonUrl <> ""
+            if m.subtitlePickerSelectedSource = "addon" and m.subtitleIndex = addonIndex and m.subtitlePickerSelectedTrackName = addonUrl
+                return
+            end if
+            m.subtitleIndex = addonIndex
+            m.subtitlePickerSelectedSource = "addon"
+            m.subtitlePickerSelectedTrackName = addonUrl
+            m.subtitleDelaySeconds = 0.0
+            ClearSubtitleTrack()
+            SetCaptionMode("off")
+            LoadSubtitleCues(addonUrl)
+            UpdateCaptionFontForSubtitle()
+            SyncSubtitlePickerDelay()
+            return
+        end if
+    end if
+
+    if m.subtitlePickerSelectedSource = "off" and m.subtitleIndex < 0 and m.subtitlePickerSelectedTrackName = ""
+        return
+    end if
+    m.subtitleIndex = -1
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    ClearSubtitleTrack()
+    SetCaptionMode("off")
+    LoadSubtitleCues("")
+    HideCustomSubtitles()
+    UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
+end sub
+
+sub ApplyAutoSubtitleSelection()
+    if m.subtitleSession.subtitleUserSelected then return
+    m.subtitleApplyingAuto = true
+
+    addonTracks = m.subtitleTracks
+    if addonTracks = invalid then addonTracks = []
+    availableSubtitleTracks = []
+    if m.video <> invalid and m.video.HasField("availableSubtitleTracks") and m.video.availableSubtitleTracks <> invalid
+        availableSubtitleTracks = m.video.availableSubtitleTracks
+    end if
+    isAddonUrl = {}
+    for each track in addonTracks
+        url = RawSubtitleUrl(track)
+        if url <> "" then isAddonUrl[LCase(url.Trim())] = true
+    end for
+
+    selection = m.subtitleSession.ResolveAutoSelection(PreferredSubtitleLanguage(), addonTracks, availableSubtitleTracks, isAddonUrl)
+    ApplySubtitleSelection(selection, true)
+    m.subtitleApplyingAuto = false
+end sub
+
+' Roku exposes caption preference but no audio-preferred-language BrightScript
+' getter. Use caption preference as proxy, then UI locale.
+function PreferredAudioLanguage() as string
+    return PreferredSubtitleLanguage()
+end function
+
+sub ApplyAutoAudioSelection()
+    if m.subtitleSession.audioUserSelected then return
+    if m.video = invalid or not m.video.HasField("availableAudioTracks") or not m.video.HasField("audioTrack") then return
+    tracks = m.video.availableAudioTracks
+    if tracks = invalid or Type(tracks) <> "roArray" or tracks.Count() = 0 then return
+
+    preferredKey = PreferredSubtitleLangKey(PreferredAudioLanguage())
+    if preferredKey = "" then return
+
+    currentTrack = CurrentAudioTrack()
+    for each track in tracks
+        identifier = AudioTrackIdentifier(track)
+        if identifier = "" then continue for
+        langCode = AudioTrackLanguageCode(track)
+        trackKey = PreferredSubtitleLangKey(langCode)
+        if trackKey = "" and track <> invalid and Type(track) = "roAssociativeArray"
+            trackKey = PreferredSubtitleLangKey(track.LookupCI("name"))
+        end if
+        if trackKey = preferredKey
+            if identifier = currentTrack
+                m.subtitleSession.audioAutoSelectedTrack = identifier
+                return
+            end if
+            m.audioApplyingAuto = true
+            m.subtitleSession.audioAutoSelectedTrack = identifier
+            m.video.audioTrack = identifier
+            m.audioApplyingAuto = false
+            return
+        end if
+    end for
+end sub
+
 sub OpenSubtitlePicker(entryButton = 1 as integer)
     if m.video = invalid or m.subtitlePicker = invalid
         return
@@ -2230,6 +2445,7 @@ end sub
 sub onSubtitlePickerPreviewTrack()
     option = m.subtitlePicker.previewTrack
     if option = invalid then return
+    m.subtitleSession.subtitleUserSelected = true
     previousSource = m.subtitlePickerSelectedSource
     previousTrackName = m.subtitlePickerSelectedTrackName
     previousIndex = m.subtitleIndex
@@ -2261,6 +2477,7 @@ end sub
 sub onSubtitlePickerCommitAudio()
     option = m.subtitlePicker.commitAudio
     if option = invalid or m.video = invalid or not m.video.HasField("audioTrack") then return
+    m.subtitleSession.audioUserSelected = true
     if option.track <> "" and option.track <> CurrentAudioTrack() then m.video.audioTrack = option.track
     CloseSubtitlePicker()
 end sub
@@ -2277,6 +2494,7 @@ end sub
 
 
 sub DisableSubtitlePickerSelection()
+    m.subtitleSession.subtitleUserSelected = true
     m.subtitleIndex = -1
     m.subtitlePickerSelectedSource = "off"
     m.subtitlePickerSelectedTrackName = ""
@@ -2325,15 +2543,28 @@ function TrackDisplayName(track as object) as string
     return Lang("player", "captionsFallback")
 end function
 
-' The Roku locale for the default caption pick, e.g. "es_ES"; a two-letter
-' prefix is what SubtitlesStore.PickTrack matches against the tracks.
-function DeviceLocale() as string
+' Preferred subtitle language from Roku system settings. Prefer the caption
+' language setting (the user's explicit subtitle preference), then fall back to
+' the device UI locale. Normalization/matching is handled by SubtitleLanguages.
+function PreferredSubtitleLanguage() as string
     device = CreateObject("roDeviceInfo")
-    if device <> invalid
-        locale = device.GetCurrentLocale()
-        if locale <> invalid then return locale.ToStr()
-    end if
-    return ""
+    if device = invalid then return ""
+    preferred = ""
+    try
+        captionLang = device.GetPreferredCaptionLanguage()
+        if captionLang <> invalid then preferred = captionLang.ToStr().Trim()
+    catch e
+        preferred = ""
+    end try
+    if preferred <> "" then return preferred
+    locale = ""
+    try
+        currentLocale = device.GetCurrentLocale()
+        if currentLocale <> invalid then locale = currentLocale.ToStr().Trim()
+    catch e
+        locale = ""
+    end try
+    return locale
 end function
 
 sub CustomizeVideoNode()
@@ -2620,9 +2851,12 @@ sub onVideoStateChanged()
     ' it here prevents a focused invisible Group from leaking into the next play.
     if state = "error" or state = "finished" or state = "stopped" then CloseSubtitlePicker()
     if state = "playing"
+        hadPlayed = m.hasPlayed
         m.hasPlayed = true
+        if m.subtitleSession <> invalid then m.subtitleSession.MarkHasPlayed()
         m.status.text = ""
         HideBuffering()
+        if not hadPlayed then RenderSubtitleAt(CurrentVideoPosition())
     else if state = "error" and m.hasPlayed = true and not NotPlayableOnDevice() and m.recoverCount < STALL_MAX_RECOVERIES()
         ' Mid-play failure of a stream that was already playing: almost always
         ' the connection to the host dropping. Reopen at the last good position

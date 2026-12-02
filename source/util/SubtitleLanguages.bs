@@ -48,6 +48,7 @@ function SubtitleLanguageCatalog() as object
         "en-gb": { key: "en-GB", label: "English (United Kingdom)" }
         es: { key: "es", label: "Spanish" }
         spa: { key: "es", label: "Spanish" }
+        sp: { key: "es", label: "Spanish" }
         spl: { key: "es-419", label: "Spanish (Latin America)" }
         "es-419": { key: "es-419", label: "Spanish (Latin America)" }
         pt: { key: "pt", label: "Portuguese" }
@@ -100,6 +101,7 @@ function SubtitleLanguageCatalog() as object
         ro: { key: "ro", label: "Romanian" }
         ron: { key: "ro", label: "Romanian" }
         rum: { key: "ro", label: "Romanian" }
+        rm: { key: "ro", label: "Romanian" }
         el: { key: "el", label: "Greek" }
         ell: { key: "el", label: "Greek" }
         gre: { key: "el", label: "Greek" }

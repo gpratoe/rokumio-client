@@ -106,44 +106,73 @@ class SubtitlesStore
         return result
     end function
 
-    ' Index of the track to show by default: the one whose language starts with
-    ' the device locale's two-letter prefix, else an English track, else the
-    ' first track. -1 when there is nothing to pick from; a blank locale simply
-    ' skips the first pass.
-    function PickTrack(subtitles as object, locale as string) as integer
+    ' Index of the track to show by default: the first track whose canonical
+    ' language group matches the preferred Roku/system language. Matching is
+    ' canonicalized through SubtitleLanguageInfo/GroupInfo so aliases like
+    ' es/spa/sp and et/est compare correctly and "es" never matches "est".
+    ' Returns -1 when there is no preferred-language match; callers decide
+    ' whether to leave subtitles off.
+    function PickTrack(subtitles as object, preferredLang as dynamic) as integer
         if subtitles = invalid or Type(subtitles) <> "roArray" then return -1
 
-        prefix = ""
-        if locale <> invalid and locale.Trim() <> "" then prefix = LCase(locale.Trim().Left(2))
+        preferredKey = m.PreferredSubtitleLangKey(preferredLang)
+        if preferredKey = "" then return -1
 
-        if m.TrackMatchesLang(subtitles, prefix) >= 0 then return m.TrackMatchesLang(subtitles, prefix)
-        if m.TrackMatchesLang(subtitles, "en") >= 0 then return m.TrackMatchesLang(subtitles, "en")
-        if subtitles.Count() > 0 then return 0
-        return -1
-    end function
-
-    ' Index of the first track whose language code starts with code, or -1. A
-    ' blank code never matches (so empty-language tracks survive a match pass).
-    function TrackMatchesLang(subtitles as object, code as string) as integer
-        if subtitles = invalid or Type(subtitles) <> "roArray" then return -1
-        if code = "" then return -1
         for i = 0 to subtitles.Count() - 1
-            if m.TrackLang(subtitles[i]).Left(2) = code then return i
+            if m.TrackLangKey(subtitles[i]) = preferredKey then return i
         end for
         return -1
     end function
 
-    ' The track's language code lowercased, or "" when the track carries none.
-    ' Matching keys off lang (the Stremio field every subtitle add-on sets);
-    ' langName is a display label, never a reliable code ("Spanish" is not "es").
-    '
-    ' HasText before the Trim: a lang that is not text carries no code, and
-    ' Trim/Lcase on it would throw out of the player's track picker (this is the
-    ' same manifest-value guard the other stores apply — see AddonsStore.HasText).
+    ' Canonical group key for a preferred language value (locale, ISO code, or
+    ' Roku caption language code). Returns "" when no usable language is present.
+    function PreferredSubtitleLangKey(preferredLang as dynamic) as string
+        if not m.HasText(preferredLang) then return ""
+        value = LCase(preferredLang.Trim())
+        if value = "" then return ""
+        info = SubtitleLanguageGroupInfo({ lang: value })
+        if info = invalid or not info.DoesExist("key") then return ""
+        key = LCase(SubtitleTextValue(info.key))
+        if key = "" or key = "unknown" then return ""
+        return key
+    end function
+
+    ' Canonical group key for a subtitle track's language, or "" when the track
+    ' carries no usable language code. Matching keys off lang; langName is a
+    ' display label, never a reliable code.
+    function TrackLangKey(track as object) as string
+        if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+        if not m.HasText(track.lang) then return ""
+        info = SubtitleLanguageGroupInfo(track)
+        if info = invalid or not info.DoesExist("key") then return ""
+        key = LCase(SubtitleTextValue(info.key))
+        if key = "" or key = "unknown" then return ""
+        return key
+    end function
+
+    ' Index of the first track whose canonical language group matches code.
+    ' Kept for compatibility with existing callers/tests.
+    function TrackMatchesLang(subtitles as object, code as dynamic) as integer
+        if subtitles = invalid or Type(subtitles) <> "roArray" then return -1
+        preferredKey = m.PreferredSubtitleLangKey(code)
+        if preferredKey = "" then return -1
+        for i = 0 to subtitles.Count() - 1
+            if m.TrackLangKey(subtitles[i]) = preferredKey then return i
+        end for
+        return -1
+    end function
+
+    ' The track's canonical language key lowercased, or "" when the track carries
+    ' no usable language code. Uses SubtitleLanguageInfo so aliases like spa/est
+    ' normalize consistently with picker/default selection.
     function TrackLang(track as object) as string
         if track = invalid or Type(track) <> "roAssociativeArray" then return ""
         if not m.HasText(track.lang) then return ""
-        return LCase(track.lang.Trim())
+        info = SubtitleLanguageInfo(track)
+        if info = invalid or not info.DoesExist("key") then return ""
+        key = LCase(SubtitleTextValue(info.key))
+        if key = "" or key = "unknown" then return ""
+        return key
     end function
 
     ' Whether an add-on-supplied subtitle field is text with something in it.

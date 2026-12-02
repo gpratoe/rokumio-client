@@ -1,0 +1,155 @@
+' SubtitleSession - pure/testable subtitle selection and render-gating state.
+'
+' PlayerScreen owns Video/Task/SceneGraph side effects. This session owns the
+' per-play subtitle decision state so resets, auto-select, and render gating
+' happen in one place.
+
+class SubtitleSession
+    subtitleUserSelected as boolean
+    audioUserSelected as boolean
+    audioAutoSelectedTrack as string
+    selectedSource as string
+    selectedTrackName as string
+    selectedAddonIndex as integer
+    subtitleDelaySeconds as float
+    hasPlayed as boolean
+    cueUrl as string
+    cues as object
+    activeCueIndex as integer
+
+    sub new()
+        m.ResetForPlay()
+    end sub
+
+    sub ResetForPlay()
+        m.subtitleUserSelected = false
+        m.audioUserSelected = false
+        m.audioAutoSelectedTrack = ""
+        m.selectedSource = "off"
+        m.selectedTrackName = ""
+        m.selectedAddonIndex = -1
+        m.subtitleDelaySeconds = 0.0
+        m.hasPlayed = false
+        m.cueUrl = ""
+        m.cues = []
+        m.activeCueIndex = -1
+    end sub
+
+    sub MarkHasPlayed()
+        m.hasPlayed = true
+    end sub
+
+    sub MarkSubtitleUserSelected()
+        m.subtitleUserSelected = true
+    end sub
+
+    sub MarkAudioUserSelected()
+        m.audioUserSelected = true
+    end sub
+
+    sub SetAudioAutoSelectedTrack(track as string)
+        if track = invalid then track = ""
+        m.audioAutoSelectedTrack = track
+    end sub
+
+    function CanAutoSelectSubtitles() as boolean
+        return m.subtitleUserSelected <> true
+    end function
+
+    function CanAutoSelectAudio() as boolean
+        return m.audioUserSelected <> true
+    end function
+
+    function CanRenderCustomSubtitles(nativeCaptionsActive as boolean) as boolean
+        if m.hasPlayed <> true then return false
+        if nativeCaptionsActive = true then return false
+        if m.selectedSource <> "addon" then return false
+        if m.cues = invalid or Type(m.cues) <> "roArray" or m.cues.Count() = 0 then return false
+        return true
+    end function
+
+    sub SetCueState(url as string, cues as object)
+        if url = invalid then url = ""
+        if cues = invalid or Type(cues) <> "roArray" then cues = []
+        m.cueUrl = url
+        m.cues = cues
+        m.activeCueIndex = -1
+    end sub
+
+    sub ClearCues()
+        m.cueUrl = ""
+        m.cues = []
+        m.activeCueIndex = -1
+    end sub
+
+    sub SetDelay(delaySeconds as dynamic)
+        m.subtitleDelaySeconds = SubtitleDelayClamp(delaySeconds)
+    end sub
+
+    sub ResetDelay()
+        m.subtitleDelaySeconds = 0.0
+    end sub
+
+    function PreferredLangKey(preferredLang as dynamic) as string
+        if preferredLang = invalid then return ""
+        value = SubtitleTextValue(preferredLang)
+        if value = "" then return ""
+        info = SubtitleLanguageGroupInfo({ lang: value })
+        if info = invalid or not info.DoesExist("key") then return ""
+        key = LCase(SubtitleTextValue(info.key))
+        if key = "" or key = "unknown" then return ""
+        return key
+    end function
+
+    function FindPreferredAddonIndex(preferredKey as string, addonTracks as object) as integer
+        if preferredKey = "" then return -1
+        if addonTracks = invalid or Type(addonTracks) <> "roArray" then return -1
+        for i = 0 to addonTracks.Count() - 1
+            track = addonTracks[i]
+            trackKey = ""
+            if track <> invalid and Type(track) = "roAssociativeArray"
+                trackKey = m.PreferredLangKey(track.LookupCI("lang"))
+                if trackKey = "" then trackKey = m.PreferredLangKey(track.LookupCI("langName"))
+            end if
+            if trackKey = preferredKey then return i
+        end for
+        return -1
+    end function
+
+    function FindPreferredEmbeddedTrack(preferredKey as string, availableSubtitleTracks as object, isAddonUrl as object) as string
+        if preferredKey = "" then return ""
+        if availableSubtitleTracks = invalid or Type(availableSubtitleTracks) <> "roArray" then return ""
+        for each track in availableSubtitleTracks
+            if track = invalid or Type(track) <> "roAssociativeArray" then continue for
+            trackName = SubtitleTextValue(track.LookupCI("TrackName"))
+            if trackName = "" then continue for
+            if isAddonUrl <> invalid and isAddonUrl.DoesExist(LCase(trackName.Trim())) then continue for
+            langCode = SubtitleTextValue(track.LookupCI("language"))
+            trackKey = m.PreferredLangKey(langCode)
+            if trackKey = "" then trackKey = m.PreferredLangKey(SubtitleTextValue(track.LookupCI("Description")))
+            if trackKey = preferredKey then return trackName
+        end for
+        return ""
+    end function
+
+    function ResolveAutoSelection(preferredLang as dynamic, addonTracks as object, availableSubtitleTracks as object, isAddonUrl as object) as object
+        preferredKey = m.PreferredLangKey(preferredLang)
+        embeddedTrack = m.FindPreferredEmbeddedTrack(preferredKey, availableSubtitleTracks, isAddonUrl)
+        if embeddedTrack <> ""
+            return { source: "embedded", trackName: embeddedTrack, addonIndex: -1 }
+        end if
+        addonIndex = m.FindPreferredAddonIndex(preferredKey, addonTracks)
+        if addonIndex >= 0 and addonTracks <> invalid and addonIndex < addonTracks.Count()
+            track = addonTracks[addonIndex]
+            url = ""
+            if track <> invalid and Type(track) = "roAssociativeArray"
+                url = SubtitleTextValue(track.LookupCI("url"))
+                if url = "" then url = SubtitleTextValue(track.LookupCI("downloadUrl"))
+            end if
+            if url <> ""
+                return { source: "addon", trackName: url, addonIndex: addonIndex }
+            end if
+        end if
+        return { source: "off", trackName: "", addonIndex: -1 }
+    end function
+end class
