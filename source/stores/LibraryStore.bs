@@ -1079,13 +1079,78 @@ class LibraryStore
             data.savedOrder = m.savedOrder
             data.watched = m.watched
         end if
-        m.registry.Write(m.RegistryKey(), FormatJson(data))
-        m.registry.Flush()
+        ok = m.SaveChunked(m.RegistryKey(), FormatJson(data))
+        flushed = m.registry.Flush()
+        if flushed <> true then ok = false
+        if ok then m.CleanupLegacyKey(m.RegistryKey())
+    end sub
+
+    ' Size-based chunking for any JSON payload. Splits serialized bytes into
+    ' small registry values to avoid single-large-value durability failures.
+    function SaveChunked(baseKey as string, json as string) as boolean
+        targetBytes = 4000
+        total = json.Len()
+        chunks = 0
+        if total > 0 then chunks = Int((total - 1) / targetBytes) + 1
+        oldMeta = m.ReadChunkMeta(baseKey)
+        ok = true
+        for i = 0 to chunks - 1
+            chunkStart = i * targetBytes
+            n = targetBytes
+            if chunkStart + n > total then n = total - chunkStart
+            if not m.registry.Write(baseKey + "_c" + i.ToStr(), json.Mid(chunkStart, n)) then ok = false
+        end for
+        meta = FormatJson({ v: 1, chunks: chunks, total: total })
+        if not m.registry.Write(baseKey + "_meta", meta) then ok = false
+        for i = chunks to oldMeta.chunks - 1
+            m.registry.Delete(baseKey + "_c" + i.ToStr())
+        end for
+        return ok
+    end function
+
+    function ReadChunkMeta(baseKey as string) as object
+        meta = { v: 0, chunks: 0, total: 0 }
+        raw = m.registry.Read(baseKey + "_meta")
+        if raw = invalid or raw = "" then return meta
+        parsed = invalid
+        try
+            parsed = ParseJson(raw)
+        catch e
+            parsed = invalid
+        end try
+        if parsed = invalid or Type(parsed) <> "roAssociativeArray" then return meta
+        if parsed.chunks <> invalid then meta.chunks = Int(parsed.chunks)
+        if parsed.total <> invalid then meta.total = Int(parsed.total)
+        if parsed.v <> invalid then meta.v = Int(parsed.v)
+        if meta.chunks < 0 then meta.chunks = 0
+        return meta
+    end function
+
+    function LoadChunked(baseKey as string) as dynamic
+        rawMeta = m.registry.Read(baseKey + "_meta")
+        if rawMeta = invalid or rawMeta = "" then return invalid
+        meta = m.ReadChunkMeta(baseKey)
+        if meta.chunks <= 0 then return ""
+        buf = ""
+        for i = 0 to meta.chunks - 1
+            part = m.registry.Read(baseKey + "_c" + i.ToStr())
+            if part = invalid then return invalid
+            buf = buf + part
+        end for
+        return buf
+    end function
+
+    sub CleanupLegacyKey(baseKey as string)
+        if m.registry.Exists(baseKey)
+            m.registry.Delete(baseKey)
+            m.registry.Flush()
+        end if
     end sub
 
     sub Load()
         if m.registry = invalid then return
-        raw = m.registry.Read(m.RegistryKey())
+        raw = m.LoadChunked(m.RegistryKey())
+        if raw = invalid then raw = m.registry.Read(m.RegistryKey())
         if raw = "" then return
         parsed = invalid
         try

@@ -213,18 +213,115 @@ class SettingsStore
     '
     ' A missing registry is not a failure. There is nowhere to write to, which is
     ' the in-memory-only mode the store tests exercise, not an error to report.
+    '
+    ' hiddenHomeCatalogs is persisted as small chunked keys instead of one large
+    ' JSON blob. A single large value can be reported as written/flushed and still
+    ' not survive restart on some devices/firmware (observed on Roku 3840), which
+    ' rolls back the whole section. Chunking keeps each value small and durable.
     function Save() as boolean
         if m.registry = invalid then return true
+
         ok = m.registry.Write("serverAddress", m.serverAddress)
         if not m.registry.Write("language", m.language) then ok = false
         if not m.registry.Write("audioPassthrough", m.AudioPassthroughText()) then ok = false
         if not m.registry.Write("audioTransmux", m.AudioTransmuxText()) then ok = false
         if not m.registry.Write("directPlay", m.DirectPlayModeText()) then ok = false
-        if not m.registry.Write("hiddenHomeCatalogs", FormatJson(m.hiddenHomeCatalogs)) then ok = false
-        m.registry.Flush()
+
+        hiddenOk = m.SaveHiddenHomeCatalogs()
+        if not hiddenOk then ok = false
+
+        flushed = m.registry.Flush()
+        if flushed <> true then ok = false
+
+        if ok
+            ' Cleanup is best-effort after the new format is durably flushed.
+            m.CleanupOldHiddenHomeCatalogs()
+        end if
+
         m.saveRefused = not ok
         return ok
     end function
+
+    ' Persist hiddenHomeCatalogs as chunked small keys. Each chunk is a JSON
+    ' array of catalog entries; chunk size is bounded by entry count to keep
+    ' individual registry values well below Roku's problematic large-value range.
+    function SaveHiddenHomeCatalogs() as boolean
+        chunkSize = 50
+        total = m.hiddenHomeCatalogs.Count()
+        chunks = Int((total - 1) / chunkSize) + 1
+        if total = 0 then chunks = 0
+
+        oldMeta = m.ReadHiddenHomeCatalogsMeta()
+        oldChunks = oldMeta.chunks
+
+        ok = true
+        for i = 0 to chunks - 1
+            chunkStart = i * chunkSize
+            chunk = []
+            for j = chunkStart to chunkStart + chunkSize - 1
+                if j >= total then exit for
+                chunk.Push(m.hiddenHomeCatalogs[j])
+            end for
+            if not m.registry.Write("hiddenHomeCatalogs_" + i.ToStr(), FormatJson(chunk)) then ok = false
+        end for
+
+        meta = FormatJson({ v: 1, chunks: chunks, count: total })
+        if not m.registry.Write("hiddenHomeCatalogs_meta", meta) then ok = false
+
+        ' Remove stale chunk keys when the list shrinks. Only when new writes
+        ' succeeded — deleting on a failed save would corrupt persisted state.
+        if ok
+            for i = chunks to oldChunks - 1
+                m.registry.Delete("hiddenHomeCatalogs_" + i.ToStr())
+            end for
+        end if
+
+        return ok
+    end function
+
+    function ReadHiddenHomeCatalogsMeta() as object
+        meta = { v: 0, chunks: 0, count: 0 }
+        if m.registry = invalid then return meta
+        raw = m.registry.Read("hiddenHomeCatalogs_meta")
+        if raw = invalid or raw = "" then return meta
+        parsed = invalid
+        try
+            parsed = ParseJson(raw)
+        catch e
+            parsed = invalid
+        end try
+        if parsed = invalid or Type(parsed) <> "roAssociativeArray" then return meta
+        if parsed.chunks <> invalid then meta.chunks = Int(parsed.chunks)
+        if parsed.count <> invalid then meta.count = Int(parsed.count)
+        if parsed.v <> invalid then meta.v = Int(parsed.v)
+        if meta.chunks < 0 then meta.chunks = 0
+        if meta.count < 0 then meta.count = 0
+        return meta
+    end function
+
+    ' Best-effort cleanup of legacy single-key format and diagnostic keys left by
+    ' earlier debugging. Runs only after a successful chunked save+flush.
+    sub CleanupOldHiddenHomeCatalogs()
+        if m.registry = invalid then return
+        changed = false
+        if m.registry.Exists("hiddenHomeCatalogs")
+            m.registry.Delete("hiddenHomeCatalogs")
+            changed = true
+        end if
+        ' Cleanup diagnostic chunk keys from investigation, if present.
+        hcMeta = m.registry.Read("hc_meta")
+        if hcMeta <> invalid and hcMeta <> ""
+            parts = hcMeta.Split(":")
+            oldCount = 0
+            if parts.Count() > 0 then oldCount = parts[0].ToInt()
+            for i = 0 to oldCount - 1
+                m.registry.Delete("hc_c" + i.ToStr())
+            end for
+            m.registry.Delete("hc_meta")
+            changed = true
+        end if
+        if changed then m.registry.Flush()
+    end sub
 
     ' Whether the most recent Save() was refused by the registry. Reset by the
     ' next successful save rather than latched, so a transient refusal does not
@@ -255,29 +352,75 @@ class SettingsStore
             m.directPlayMode = storedMode
         end if
 
-        rawHomeCatalogs = m.registry.Read("hiddenHomeCatalogs")
-        if rawHomeCatalogs <> ""
-            parsedHomeCatalogs = invalid
+        m.LoadHiddenHomeCatalogs()
+    end sub
+
+    sub LoadHiddenHomeCatalogs()
+        ' Prefer chunked format. Fall back to legacy single-key format for
+        ' migration; the next successful Save() will persist chunks and remove it.
+        loaded = m.LoadChunkedHiddenHomeCatalogs()
+        if not loaded then m.LoadLegacyHiddenHomeCatalogs()
+    end sub
+
+    function LoadChunkedHiddenHomeCatalogs() as boolean
+        meta = m.ReadHiddenHomeCatalogsMeta()
+        if meta.chunks <= 0
+            ' chunks=0 with meta present is a valid empty state.
+            rawMeta = m.registry.Read("hiddenHomeCatalogs_meta")
+            if rawMeta = invalid or rawMeta = "" then return false
+            m.hiddenHomeCatalogs = []
+            return true
+        end if
+
+        loadedAny = false
+        for i = 0 to meta.chunks - 1
+            raw = m.registry.Read("hiddenHomeCatalogs_" + i.ToStr())
+            if raw = invalid or raw = "" then continue for
+            parsed = invalid
             try
-                parsedHomeCatalogs = ParseJson(rawHomeCatalogs)
+                parsed = ParseJson(raw)
             catch e
-                parsedHomeCatalogs = invalid
+                parsed = invalid
             end try
-            if parsedHomeCatalogs <> invalid and Type(parsedHomeCatalogs) = "roArray"
-                for each hiddenCatalog in parsedHomeCatalogs
-                    if hiddenCatalog = invalid or Type(hiddenCatalog) <> "roAssociativeArray" then continue for
-                    if GetInterface(hiddenCatalog.addonAddress, "ifString") = invalid or hiddenCatalog.addonAddress = "" then continue for
-                    if GetInterface(hiddenCatalog.metaType, "ifString") = invalid or hiddenCatalog.metaType = "" then continue for
-                    if GetInterface(hiddenCatalog.catalogId, "ifString") = invalid or hiddenCatalog.catalogId = "" then continue for
-                    if m.HiddenHomeCatalogIndex(hiddenCatalog.addonAddress, hiddenCatalog.metaType, hiddenCatalog.catalogId) < 0
-                        m.hiddenHomeCatalogs.Push({
-                            addonAddress: hiddenCatalog.addonAddress
-                            metaType: hiddenCatalog.metaType
-                            catalogId: hiddenCatalog.catalogId
-                        })
-                    end if
-                end for
-            end if
+            if parsed = invalid or Type(parsed) <> "roArray" then continue for
+            loadedAny = true
+            for each hiddenCatalog in parsed
+                m.AppendHiddenHomeCatalog(hiddenCatalog)
+            end for
+        end for
+
+        if loadedAny then return true
+        ' Meta existed but chunks were unreadable; fall back to legacy key if any.
+        m.hiddenHomeCatalogs = []
+        return false
+    end function
+
+    sub LoadLegacyHiddenHomeCatalogs()
+        rawHomeCatalogs = m.registry.Read("hiddenHomeCatalogs")
+        if rawHomeCatalogs = "" then return
+        parsedHomeCatalogs = invalid
+        try
+            parsedHomeCatalogs = ParseJson(rawHomeCatalogs)
+        catch e
+            parsedHomeCatalogs = invalid
+        end try
+        if parsedHomeCatalogs = invalid or Type(parsedHomeCatalogs) <> "roArray" then return
+        for each hiddenCatalog in parsedHomeCatalogs
+            m.AppendHiddenHomeCatalog(hiddenCatalog)
+        end for
+    end sub
+
+    sub AppendHiddenHomeCatalog(hiddenCatalog as dynamic)
+        if hiddenCatalog = invalid or Type(hiddenCatalog) <> "roAssociativeArray" then return
+        if GetInterface(hiddenCatalog.addonAddress, "ifString") = invalid or hiddenCatalog.addonAddress = "" then return
+        if GetInterface(hiddenCatalog.metaType, "ifString") = invalid or hiddenCatalog.metaType = "" then return
+        if GetInterface(hiddenCatalog.catalogId, "ifString") = invalid or hiddenCatalog.catalogId = "" then return
+        if m.HiddenHomeCatalogIndex(hiddenCatalog.addonAddress, hiddenCatalog.metaType, hiddenCatalog.catalogId) < 0
+            m.hiddenHomeCatalogs.Push({
+                addonAddress: hiddenCatalog.addonAddress
+                metaType: hiddenCatalog.metaType
+                catalogId: hiddenCatalog.catalogId
+            })
         end if
     end sub
 end class

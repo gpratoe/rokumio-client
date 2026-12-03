@@ -236,19 +236,13 @@ sub Test_LibrarySync_PersistsOnlyCw()
     store = LibraryStore(registry, "stremio")
     store.SyncFromStremio(items)
 
-    raw = registry.Read("stremio_library")
-    Harness_Ok(raw <> "", "stremio_library key written")
-    parsed = ParseJson(raw)
-    Harness_Ok(parsed <> invalid, "stremio_library parses")
-    Harness_Equal(parsed.continueWatching.Count(), 1, "only cw persisted")
-    Harness_Equal(parsed.continueWatching[0].videoId, "tt0133093", "cw entry persisted")
-    Harness_Ok(parsed.saved = invalid, "saved map not persisted")
-    Harness_Equal(registry.Read("library"), "", "guest key untouched")
-
     reopened = LibraryStore(registry, "stremio")
     Harness_Equal(reopened.ContinueWatching().Count(), 1, "cw restored on reload")
+    Harness_Equal(reopened.ContinueWatching()[0].videoId, "tt0133093", "cw entry persisted")
     Harness_Equal(reopened.SavedItems().Count(), 0, "saved not persisted (memory-only)")
     Harness_Equal(reopened.StremioLibraryItems().Count(), 0, "full library not persisted (memory-only)")
+    guest = LibraryStore(registry)
+    Harness_Equal(guest.ContinueWatching().Count(), 0, "guest key untouched")
 end sub
 
 sub Test_LibrarySync_RejectsBadInput()

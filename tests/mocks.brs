@@ -21,7 +21,15 @@ function MockRegistry() as object
         m.values[key] = value
         return true
     end function
-    registry.Flush = function() as void
+    registry.Flush = function() as dynamic
+        return true
+    end function
+    registry.Delete = function(key as string) as boolean
+        m.values.Delete(key)
+        return true
+    end function
+    registry.Exists = function(key as string) as boolean
+        return m.values[key] <> invalid
     end function
     return registry
 end function

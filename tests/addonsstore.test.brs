@@ -774,12 +774,13 @@ sub Test_Addons_OrderLivesOutsideTheRecordMap()
     addons = AddonsStore(ScriptedTransport([]), registry, "stremio")
     addons.Register(RecordFixture("com.a.addon", "Alpha"))
 
-    ' The whole reason for a second key: the record map is persisted as a JSON
-    ' OBJECT and ParseJson does not preserve object key order, so an order kept
-    ' in there would be lost on the next launch. An ARRAY round-trips in
+    ' The whole reason for a second key: the record map is persisted as chunked
+    ' JSON objects and ParseJson does not preserve object key order, so an order
+    ' kept in there would be lost on the next launch. An ARRAY round-trips in
     ' sequence; this asserts it is written as one.
     Harness_Equal(registry.values["stremio_addons_order"], "[" + Chr(34) + "com.a.addon" + Chr(34) + "]", "order persisted as a JSON array of ids")
-    Harness_Ok(registry.values["stremio_addons"].Left(1) = "{", "records still persisted as the JSON object they are")
+    Harness_Ok(registry.values["stremio_addons_meta"] <> invalid, "records persisted as chunked metadata")
+    Harness_Ok(registry.values["stremio_addons_c0"] <> invalid, "records persisted in chunked data")
 
     addons.SwitchSession("guest")
     Harness_Equal(addons.GetAll().Count(), 2, "switching to guest drops the stremio order with the rest of its data")

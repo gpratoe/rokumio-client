@@ -1101,9 +1101,135 @@ class AddonsStore
 
     sub Save()
         if m.registry = invalid then return
-        m.registry.Write(m.RegistryKey(), FormatJson(m.installed))
-        m.registry.Write(m.OrderKey(), FormatJson(m.order))
-        m.registry.Flush()
+        ok = m.SaveInstalledChunked()
+        if not m.registry.Write(m.OrderKey(), FormatJson(m.order)) then ok = false
+        flushed = m.registry.Flush()
+        if flushed <> true then ok = false
+        if ok then m.CleanupLegacyInstalled()
+    end sub
+
+    ' Persist installed addons as size-based chunks. A single large JSON blob can
+    ' be reported as written/flushed but not survive restart on some devices;
+    ' chunking keeps each registry value small.
+    function SaveInstalledChunked() as boolean
+        targetBytes = 4000
+        chunks = []
+        current = {}
+        currentSize = 2 ' "{}"
+        for each id in m.installed
+            record = m.installed[id]
+            entry = {}
+            entry[id] = record
+            entryJson = FormatJson(entry)
+            ' Entry JSON is {"id":...}; contribution inside a merged object is
+            ' roughly entry size minus outer braces plus comma.
+            entrySize = entryJson.Len()
+            if current.Count() > 0 and currentSize + entrySize - 1 > targetBytes
+                chunks.Push(current)
+                current = {}
+                currentSize = 2
+            end if
+            current[id] = record
+            if current.Count() = 1
+                currentSize = entrySize
+            else
+                currentSize = currentSize + entrySize - 1
+            end if
+        end for
+        if current.Count() > 0 or chunks.Count() = 0
+            ' Always write at least meta (and zero chunks means empty).
+            if current.Count() > 0 then chunks.Push(current)
+        end if
+
+        oldMeta = m.ReadChunkMeta(m.RegistryKey())
+        ok = true
+        for i = 0 to chunks.Count() - 1
+            if not m.registry.Write(m.RegistryKey() + "_c" + i.ToStr(), FormatJson(chunks[i])) then ok = false
+        end for
+        meta = FormatJson({ v: 1, chunks: chunks.Count(), entries: m.installed.Count() })
+        if not m.registry.Write(m.RegistryKey() + "_meta", meta) then ok = false
+        for i = chunks.Count() to oldMeta.chunks - 1
+            m.registry.Delete(m.RegistryKey() + "_c" + i.ToStr())
+        end for
+        return ok
+    end function
+
+    function ReadChunkMeta(baseKey as string) as object
+        meta = { v: 0, chunks: 0, entries: 0 }
+        raw = m.registry.Read(baseKey + "_meta")
+        if raw = invalid or raw = "" then return meta
+        parsed = invalid
+        try
+            parsed = ParseJson(raw)
+        catch e
+            parsed = invalid
+        end try
+        if parsed = invalid or Type(parsed) <> "roAssociativeArray" then return meta
+        if parsed.chunks <> invalid then meta.chunks = Int(parsed.chunks)
+        if parsed.entries <> invalid then meta.entries = Int(parsed.entries)
+        if parsed.v <> invalid then meta.v = Int(parsed.v)
+        if meta.chunks < 0 then meta.chunks = 0
+        return meta
+    end function
+
+    sub CleanupLegacyInstalled()
+        if m.registry.Exists(m.RegistryKey())
+            m.registry.Delete(m.RegistryKey())
+            m.registry.Flush()
+        end if
+    end sub
+
+    function LoadInstalledChunked() as boolean
+        meta = m.ReadChunkMeta(m.RegistryKey())
+        rawMeta = m.registry.Read(m.RegistryKey() + "_meta")
+        if rawMeta = invalid or rawMeta = "" then return false
+        if meta.chunks <= 0
+            m.installed = {}
+            return true
+        end if
+
+        loadedAny = false
+        for i = 0 to meta.chunks - 1
+            raw = m.registry.Read(m.RegistryKey() + "_c" + i.ToStr())
+            if raw = invalid or raw = "" then continue for
+            parsed = invalid
+            try
+                parsed = ParseJson(raw)
+            catch e
+                parsed = invalid
+            end try
+            if parsed = invalid or Type(parsed) <> "roAssociativeArray" then continue for
+            loadedAny = true
+            for each id in parsed
+                m.installed[id] = parsed[id]
+            end for
+        end for
+
+        if loadedAny then return true
+        m.installed = {}
+        return false
+    end function
+
+    sub LoadLegacyInstalled()
+        raw = m.registry.Read(m.RegistryKey())
+        if raw = "" then return
+        parsed = invalid
+        try
+            parsed = ParseJson(raw)
+        catch e
+            parsed = invalid
+        end try
+        if parsed <> invalid and Type(parsed) = "roAssociativeArray"
+            m.installed = parsed
+        end if
+    end sub
+
+    sub NormalizeLoadedInstalled()
+        for each id in m.installed
+            record = m.installed[id]
+            if record.resources <> invalid then record.resources = m.NormalizeResources(record.resources)
+        end for
+        NormalizeAddonJson(m.installed)
     end sub
 
     sub SaveRemoved()
@@ -1114,35 +1240,11 @@ class AddonsStore
 
     sub Load()
         if m.registry = invalid then return
-        raw = m.registry.Read(m.RegistryKey())
-        if raw <> ""
-            ' The Roku runtime throws on malformed JSON rather than returning
-            ' invalid (see Transport.Parse); a corrupt addons key must mean
-            ' "start with the defaults", not a cold-start crash.
-            parsed = invalid
-            try
-                parsed = ParseJson(raw)
-            catch e
-                parsed = invalid
-            end try
-            if parsed <> invalid and Type(parsed) = "roAssociativeArray"
-                m.installed = parsed
-                ' Records persisted before resources normalization may carry object
-                ' resources from live manifests — fix them in memory.
-                for each id in m.installed
-                    record = m.installed[id]
-                    if record.resources <> invalid then record.resources = m.NormalizeResources(record.resources)
-                end for
-                ' The boundary pass over the whole registry, after the shaping
-                ' above for the same reason Install normalizes its record last: a
-                ' record can have been adopted on an older build — before the
-                ' ingress pass existed — and a numeric catalog or add-on name from
-                ' then would meet a string comparison in a screen today. Running it
-                ' here covers every record that comes back in, whatever build
-                ' wrote it.
-                NormalizeAddonJson(m.installed)
-            end if
+        if not m.LoadInstalledChunked()
+            m.LoadLegacyInstalled()
         end if
+        m.NormalizeLoadedInstalled()
+        NormalizeAddonJson(m.installed)
 
         ' The display order, in the key that can actually hold one. A missing or
         ' malformed order is not an error: GetAll falls back to sorting by name,

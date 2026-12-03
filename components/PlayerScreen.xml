@@ -158,7 +158,7 @@
                 loadHeight="360"
                 opacity="1.0"
                 loadDisplayMode="scaleToFit"
-                clippingRect="[0, 0, 0, 506]" />
+                />
         </Group>
 
         <!-- The Stremio-style pre-video pulse: while playback is being prepared
