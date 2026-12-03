@@ -683,7 +683,7 @@ sub PlayMedia()
     videoId = m.meta.id
     season = 1
     episode = 1
-    if metaType = "movie"
+    if metaType = "movie" or metaType = "channel" or metaType = "tv"
         if videoId = invalid then return
     else
         ' DisplayMeta strips `videos` before Details renders, and a slim catalog
