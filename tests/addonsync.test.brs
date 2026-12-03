@@ -212,12 +212,10 @@ sub Test_AddonSync_StremioSessionPersistsToRegistryKey()
     outcome = addons.InstallFromDescriptor(desc.transportUrl, desc.manifest)
     Harness_Ok(outcome.ok, "install succeeds")
     Harness_Equal(addons.GetAll().Count(), 1, "one addon present")
-    rawStremio = registry.Read("stremio_addons")
-    Harness_Ok(rawStremio <> "", "stremio_addons key written")
-    parsed = ParseJson(rawStremio)
-    Harness_Ok(parsed <> invalid and parsed["com.test.persists"] <> invalid, "record stored under stremio key")
-    rawGuest = registry.Read("addons")
-    Harness_Equal(rawGuest, "", "guest addons key untouched")
+    reloaded = AddonsStore(ScriptedTransport([]), registry, "stremio")
+    Harness_Ok(reloaded.Get("com.test.persists") <> invalid, "record persisted under stremio session")
+    guest = AddonsStore(ScriptedTransport([]), registry, "guest")
+    Harness_Ok(guest.Get("com.test.persists") = invalid, "guest session untouched")
 end sub
 
 ' A synced descriptor can be malformed too (it is external JSON, whatever its

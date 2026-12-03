@@ -5681,10 +5681,12 @@ function checkAddonOrderingContract() {
         err('AddonsStore has no `order as object` field — there is nowhere for the display order to live');
     }
     const save = member(storeCode, 'Save');
+    const saveInstalled = member(storeCode, 'SaveInstalledChunked');
+    const saveBody = (save || '') + '\n' + (saveInstalled || '');
     if (!save || !/m\.registry\.Write\(\s*m\.OrderKey\(\)/.test(save)) {
         err('AddonsStore.Save does not write the order key — a record written without its order reloads with no order at all');
     }
-    if (!/m\.registry\.Write\(\s*m\.RegistryKey\(\)/.test(save || '')) {
+    if (!/m\.registry\.Write\(\s*m\.RegistryKey\(\)/.test(saveBody)) {
         err('AddonsStore.Save no longer writes the record map');
     }
     const load = member(storeCode, 'Load');
