@@ -944,7 +944,6 @@ end sub
 sub ApplySubtitleIndex(content as object)
     if content = invalid then content = CurrentContent()
     if content = invalid then return
-
     ' Keep custom action availability in step with tracks on both sides of the
     ' pre-play handoff; no subtitle track arrays are written to content here.
     ConfigurePlaybackControls()
@@ -2727,12 +2726,6 @@ sub CustomizeVideoNode()
     ' captions and Options exception, but opt out of its duplicate UI.
     if m.video.HasField("enableUI") then m.video.enableUI = false
 
-    ' Before the trick-play tint and independent of it: the native buffering
-    ' suppression has to be armed BEFORE playback so the initial retrieving bar is
-    ' already opted out when it would otherwise appear. It does not depend on
-    ' trickPlayBar, so it cannot live below that guard.
-    SuppressNativeBufferingUi()
-
     ' The renderer follows video.position instead of running its own clock, so
     ' it needs position notifications faster than the 0.5s Video default. 0.25s
     ' is also the granularity the eventual sync controls will use.
@@ -2774,76 +2767,6 @@ end sub
 '   - bufferingBar (documented READ_WRITE field, an internal ProgressBar): the
 '     bottom bar + percentage shown on a re-buffer.
 '
-' Video.enableUI is disabled for playback because PlaybackControls replaces the
-' native transport surface. This targeted suppression is a guarded extra defense
-' for firmware that still exposes/repaints these internal buffer nodes.
-'
-' Why it has to be re-run, not done once: the OS re-shows the bars and the wheel
-' on EVERY buffer event. A single hide at play start is undone by the first
-' re-buffer. So this runs at play start (from CustomizeVideoNode) AND from the
-' state observer's "buffering" branch, per event.
-'
-' It only acts when a logo is present (HasLogo): with no logo there is no reveal,
-' so onVideoStateChanged paints a localized Buffering status instead.
-'
-' Everything here is decoration and is guarded as decoration: a READ of a member
-' the running OS lacks THROWS, so every field access is wrapped, and a missing
-' field, a missing node, or a future OS that renames or drops these internals costs
-' only the hide (the wheel simply shows again).
-'
-' THE ONE RULE THIS FUNCTION MAY NEVER BREAK: it must not throw. It runs inside
-' CreateVideo → StartPlayback, which is inside onResolveResult's handoff try, so
-' anything that escapes aborts the handoff BEFORE m.video.content is assigned: the
-' play dies behind "The player could not start.", the pulse freezes into the dimmed
-' logo, and the still-running caption drain overwrites that message — a dead player
-' indistinguishable from one that never began. That is not hypothetical; the first
-' version of this reached for the wheel with a method roSGNode does not have
-' (FindNodesByType), left it unguarded, and stopped every play. Hence the single
-' outer try below, ON TOP of the per-step guards: the guards keep one failure from
-' stopping the others, the outer try is the guarantee that no failure reaches the
-' player.
-sub SuppressNativeBufferingUi()
-    if m.video = invalid then return
-    if not HasLogo() then return
-    try
-        ' Persistent, set it once and the OS stops auto-showing the initial
-        ' retrieving bar for good. Undocumented field, so HasField-guarded: on an
-        ' OS without it this is a no-op and the per-event hide below still covers
-        ' it.
-        if m.video.HasField("retrievingBarVisibilityAuto") then m.video.retrievingBarVisibilityAuto = false
-        HideNativeBufferingUi()
-    catch e
-        ' Failure only, so this never appears in a healthy play's log — but if a
-        ' future OS makes this throw, the line says so instead of letting the
-        ' suppression vanish silently.
-        print "[video] buffering suppression aborted (playback unaffected): " ; e.message
-    end try
-end sub
-
-' The per-event half: bring the two bars and the wheel back down. Cheap enough to
-' call on every buffer event, and idempotent, so there is no bookkeeping about
-' what has already been hidden.
-sub HideNativeBufferingUi()
-    if m.video = invalid then return
-    if not HasLogo() then return
-
-    ' bufferingBar/retrievingBar are documented fields, but a READ of either on an
-    ' OS that lacks it still throws — hence the wrap, not just a HasField.
-    try
-        bar = m.video.bufferingBar
-        if bar <> invalid then bar.visible = false
-    catch e
-        print "[video] bufferingBar not hideable on this OS: " ; e.message
-    end try
-    try
-        bar = m.video.retrievingBar
-        if bar <> invalid then bar.visible = false
-    catch e
-        print "[video] retrievingBar not hideable on this OS: " ; e.message
-    end try
-
-end sub
-
 ' The Video node is declared in XML so Roku owns its native UI lifecycle. The
 ' screen is a static child reused across plays, so the node outlives a pop and is
 ' re-armed here on every play.
@@ -3048,7 +2971,6 @@ sub onVideoStateChanged()
         ' reaped — nothing is still being waited on.
         StopPreVideoPulse()
         m.status.text = ""
-        SuppressNativeBufferingUi()
         if m.playbackControls <> invalid and m.playbackControls.active
             m.playbackControls.callFunc("HideControls")
             m.top.SetFocus(true)
