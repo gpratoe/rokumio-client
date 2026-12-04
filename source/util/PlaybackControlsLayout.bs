@@ -14,7 +14,7 @@ function PlaybackControlsLayout() as object
             x: 150
             diameter: 76
             gap: 38
-            centerY: 842
+            centerY: 872
             labelWidth: 260
             labelHeight: 34
             labelGap: 12
