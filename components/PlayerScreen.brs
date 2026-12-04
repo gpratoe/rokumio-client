@@ -3005,6 +3005,7 @@ sub onVideoStateChanged()
         HideCustomSubtitles()
     end if
     if state = "error" or state = "finished" or state = "stopped"
+        HideBuffering()
         if m.playbackControls <> invalid then m.playbackControls.callFunc("HideControls")
         m.top.SetFocus(true)
     end if

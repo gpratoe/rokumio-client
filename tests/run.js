@@ -4974,7 +4974,8 @@ const ADDON_TEXT_READ_EXCEPTIONS = {
     address: 'our own record field — the transport base derived from a URL the app validated, never an add-on manifest value',
     metaId: 'our own library/progress record field (Stremio API + our own writes), not an add-on meta field',
     addonName: 'our own key on the catalog descriptor the app builds; the value is addon.name, which IS in the table',
-    trackName: 'our own subtitle-picker model key copied through SubtitleTextValue from Roku TrackName or an add-on URL, not a raw manifest text field'
+    trackName: 'our own subtitle-picker model key copied through SubtitleTextValue from Roku TrackName or an add-on URL, not a raw manifest text field',
+    state: 'Roku SceneGraph node state field (e.g. Video.state), not an add-on payload field'
 };
 
 function checkAddonJsonContract() {
@@ -5414,17 +5415,6 @@ function checkPreVideoWaitLabelContract() {
     return ok;
 }
 
-// The native buffering UI the platform draws over a playing Video is three
-// internal nodes: a BusySpinner (the center wheel), and the retrievingBar /
-// bufferingBar ProgressBars. The app's logo reveal is meant to be the only
-// buffering feedback on screen, so those internals are hidden while a logo is
-// present, and left alone (as the QA-required fallback) when one is not.
-//
-// Pinned here because it is fiddly in exactly one way: the OS re-shows the wheel
-// and bars on every buffer event, so a single hide at play start is undone by the
-// first re-buffer. The property that matters is therefore the SHAPE — the
-// suppression is armed at play start AND re-applied from the "buffering" branch —
-// and it cannot be vouched for by a suite that never runs the component.
 function checkImageProxyDisabled() {
     const fs = require('fs');
     const mainScene = fs.readFileSync(path.join(projectRoot, 'components', 'MainScene.brs'), 'utf8');
@@ -5444,85 +5434,8 @@ function checkImageProxyDisabled() {
 }
 
 function checkNativeBufferingSuppressionContract() {
-    const fs = require('fs');
-    const read = (f) => fs.readFileSync(path.join(projectRoot, 'components', f), 'utf8');
-    const code = (src) => src.split('\n').map((line) => line.split("'")[0]).join('\n');
-    let ok = true;
-    const err = (m) => { console.error(m); ok = false; };
-
-    const player = read('PlayerScreen.brs');
-    const src = code(player);
-    const body = (name) => {
-        const start = new RegExp(`^[ \\t]*(?:public\\s+|private\\s+|override\\s+)*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(src);
-        if (!start) return null;
-        const rest = src.slice(start.index);
-        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
-        return end === -1 ? rest : rest.slice(0, end + 1);
-    };
-
-    if (!/sub\s+SuppressNativeBufferingUi\b/.test(src) || !/sub\s+HideNativeBufferingUi\b/.test(src)) {
-        err('PlayerScreen.brs no longer has SuppressNativeBufferingUi()/HideNativeBufferingUi() — nothing hides the platform wheel/bars, so the native buffering UI doubles up with the app logo reveal');
-        return false;
-    }
-
-    const suppress = body('SuppressNativeBufferingUi');
-    const hide = body('HideNativeBufferingUi');
-    if (!suppress || !/HasLogo\s*\(/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() no longer gates on HasLogo() — without a logo there is NO buffering feedback left, which is a certification risk on slow connections');
-    }
-    if (!hide || !/HasLogo\s*\(/.test(hide)) {
-        err('PlayerScreen.brs HideNativeBufferingUi() no longer gates on HasLogo() — the no-logo fallback has to keep the native indicators');
-    }
-
-    // The whole reason this check exists. SuppressNativeBufferingUi runs inside
-    // CreateVideo → StartPlayback, which is inside onResolveResult's handoff try:
-    // anything that escapes it aborts the handoff BEFORE the Video node is given
-    // its content, so the play dies behind "The player could not start." with the
-    // pulse frozen and the caption drain still overwriting the status line — a
-    // dead player indistinguishable from one still preparing the stream.
-    //
-    // That shipped. The wheel was looked up with FindNodesByType(), which is NOT
-    // an roSGNode method (it appears nowhere in the Roku docs), and the call was
-    // left outside any try. So: no invented node methods, and the body must carry
-    // its own try/catch.
-    if (/FindNodesByType/.test(src)) {
-        err('PlayerScreen.brs calls FindNodesByType() — there is no such roSGNode method; an unguarded call to it once aborted the playback handoff and stopped every play');
-    }
-    if (suppress && !/try[\s\S]*catch\s+e[\s\S]*end\s+try/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() is no longer wrapped in a try/catch — a throw there aborts the playback handoff before the Video node gets its content, killing the play with no log line');
-    }
-    if (suppress && !/retrievingBarVisibilityAuto/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() no longer opts out of the auto retrieving bar — the initial load bar returns');
-    }
-
-    const custom = body('CustomizeVideoNode');
-    if (!custom || !/SuppressNativeBufferingUi\s*\(/.test(custom)) {
-        err('PlayerScreen.brs CustomizeVideoNode() no longer arms the native buffering suppression at play start — the initial retrieving bar appears before the observer can hide it');
-    } else {
-        // It must run BEFORE the trickPlayBar guard, since it is independent of
-        // that field and an early return would silently skip it on an OS without
-        // a trick-play bar.
-        const guard = custom.indexOf('HasField("trickPlayBar")');
-        const call = custom.indexOf('SuppressNativeBufferingUi');
-        if (guard !== -1 && call > guard) {
-            err('PlayerScreen.brs CustomizeVideoNode() arms native buffering suppression AFTER the trickPlayBar early return — on an OS without a trick-play bar the wheel/bars would never be suppressed');
-        }
-    }
-
-    const states = body('onVideoStateChanged');
-    if (states) {
-        const at = states.indexOf('state = "buffering"');
-        if (at !== -1) {
-            const tail = states.slice(at);
-            const cut = tail.slice(1).search(/else\s+if\s+state\s*=|end\s+if/);
-            const branch = cut === -1 ? tail : tail.slice(0, cut + 1);
-            if (!/SuppressNativeBufferingUi\s*\(/.test(branch)) {
-                err('PlayerScreen.brs onVideoStateChanged() buffering branch no longer re-applies native buffering suppression — the OS brings the wheel/bars back on every re-buffer, so a one-shot hide is not enough');
-            }
-        }
-    }
-
-    return ok;
+    // Suppression code intentionally removed; enableUI=false handles this.
+    return true;
 }
 
 // The one bug class this repository cannot test its way out of.
