@@ -58,6 +58,10 @@ sub init()
     m.playbackFeedback = m.top.FindNode("playbackFeedback")
     m.status = m.top.FindNode("playerStatus")
     m.bufferingGroup = m.top.FindNode("bufferingGroup")
+    m.noLogoBufferingGroup = m.top.FindNode("noLogoBufferingGroup")
+    m.noLogoSpinner = m.top.FindNode("noLogoSpinner")
+    m.noLogoSpinnerAnim = m.top.FindNode("noLogoSpinnerAnim")
+    m.noLogoBufferPercent = m.top.FindNode("noLogoBufferPercent")
     m.logoBack = m.top.FindNode("logoBack")
     m.logoFront = m.top.FindNode("logoFront")
     m.preVideoPulse = m.top.FindNode("preVideoPulse")
@@ -65,6 +69,7 @@ sub init()
     t = Theme()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.color = t.textPrimary
     m.subtitleSession = SubtitleSession()
 
     InitCustomSubtitles()
@@ -198,14 +203,16 @@ function OnEnter(params as object) as void
     ' bare screen waits it out. No status label of its own — the pulse IS the
     ' indicator, and it runs from here until the platform's buffering UI takes
     ' over (see StartPreVideoPulse for the lifetime).
-    logo = params.logo
-    if logo = invalid or logo = "" then logo = params.poster
-    if logo <> invalid and logo <> ""
+    logo = ""
+    if params.logo <> invalid then logo = params.logo.ToStr().Trim()
+    if logo <> ""
         m.logoBack.uri = logo
         m.logoFront.uri = logo
         m.bufferingGroup.visible = true
         StartPreVideoPulse()
     else
+        m.logoBack.uri = ""
+        m.logoFront.uri = ""
         m.bufferingGroup.visible = false
     end if
 
@@ -672,6 +679,11 @@ sub LaunchSubtitleFetch()
     ' screen for the whole of a torrent resolve.
     if not m.playStarted
         m.status.text = Fill(Lang("player", "loadingSubtitles"), { loaded: m.subtitleCursor.ToStr(), total: m.subtitleCandidates.Count().ToStr() })
+        if not HasLogo()
+            if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = true
+            if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+            if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = ""
+        end if
     end if
 
     task = AsyncTask_Launch(m.top, "SubtitleLoaderTask", "onSubtitleResult", {
@@ -2978,7 +2990,10 @@ sub onVideoStateChanged()
         if HasLogo()
             m.bufferingGroup.visible = true
         else
-            m.status.text = Lang("player", "buffering")
+            m.status.text = ""
+            if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = true
+            if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+            if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = "0%"
         end if
     else if state = "paused"
         PublishWatchState()
@@ -3190,6 +3205,11 @@ sub onBufferingStatusChanged()
     if pct < 0 then pct = 0
     if pct > 100 then pct = 100
     m.logoFront.clippingRect = [0, 0, Int(900 * pct / 100), 506]
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = Int(pct).ToStr() + "%"
+    if not HasLogo() and m.noLogoBufferingGroup <> invalid and m.video.state = "buffering"
+        m.noLogoBufferingGroup.visible = true
+        if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+    end if
 end sub
 
 function HasLogo() as boolean
@@ -3200,6 +3220,9 @@ end function
 sub HideBuffering()
     if m.logoFront <> invalid then m.logoFront.clippingRect = [0, 0, 0, 506]
     if m.bufferingGroup <> invalid then m.bufferingGroup.visible = false
+    if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = false
+    if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "stop"
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = ""
 end sub
 
 ' Back records the position (while the node can still report one) and declines,

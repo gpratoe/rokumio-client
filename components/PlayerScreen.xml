@@ -161,6 +161,31 @@
                 />
         </Group>
 
+        <Group id="noLogoBufferingGroup" visible="false">
+            <Poster
+                id="noLogoSpinner"
+                uri="pkg:/images/logo.png"
+                translation="[912, 476]"
+                width="96"
+                height="64"
+                scaleRotateCenter="[48, 32]"
+                opacity="0.9" />
+            <Label
+                id="noLogoBufferPercent"
+                translation="[860, 584]"
+                width="200"
+                height="40"
+                horizAlign="center"
+                vertAlign="center"
+                font="font:SmallBoldSystemFont" />
+            <Animation id="noLogoSpinnerAnim" duration="1.0" repeat="true">
+                <FloatFieldInterpolator
+                    fieldToInterp="noLogoSpinner.rotation"
+                    key="[0.0, 1.0]"
+                    keyValue="[0.0, 6.283185]" />
+            </Animation>
+        </Group>
+
         <!-- The Stremio-style pre-video pulse: while playback is being prepared
              — the resolve, a torrent engine warm-up, the caption drain — the
              logo behind the (empty) reveal clip beats from almost invisible to
