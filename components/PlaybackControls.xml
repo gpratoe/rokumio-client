@@ -34,6 +34,7 @@
 
     <children>
         <Group id="playbackControlsVisuals">
+            <Rectangle id="videoDim" width="1920" height="1080" color="0x00000066" />
             <Poster id="controlsScrim" loadDisplayMode="scaleToFill" />
             <Poster id="mediaLogo" loadWidth="560" loadHeight="360" loadDisplayMode="scaleToFit" visible="false" />
             <Label id="episodeLabel" font="font:SmallSystemFont" visible="false" />
