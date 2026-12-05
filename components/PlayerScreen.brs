@@ -74,9 +74,6 @@ sub init()
 
     InitCustomSubtitles()
     InitSubtitlePicker()
-    m.playbackControlsCaptionsSuppressed = false
-    m.playbackControlsVideoCaptionsSuppressed = false
-    m.playbackControlsPreviousSuppressCaptions = false
     InitTorrentStats()
     InitPlaybackControls()
 
@@ -1949,31 +1946,8 @@ end sub
 
 sub onPlaybackControlsActiveChanged()
     if m.playbackControls = invalid then return
-    controlsVisible = (m.playbackControls.active = true)
     UpdateTorrentStatsVisibility()
     if TorrentStatsShouldShow() then RequestTorrentStats()
-    if controlsVisible
-        if m.playbackControlsCaptionsSuppressed <> true
-            m.playbackControlsCaptionsSuppressed = true
-            if m.video <> invalid and m.video.HasField("suppressCaptions")
-                previousValue = m.video.suppressCaptions
-                if previousValue <> invalid then m.playbackControlsPreviousSuppressCaptions = previousValue
-                m.video.suppressCaptions = true
-                m.playbackControlsVideoCaptionsSuppressed = true
-            end if
-        end if
-        UpdateSubtitleOverlayPosition()
-        return
-    end if
-
-    if m.playbackControlsCaptionsSuppressed = true
-        m.playbackControlsCaptionsSuppressed = false
-        if m.playbackControlsVideoCaptionsSuppressed = true and m.video <> invalid and m.video.HasField("suppressCaptions")
-            m.video.suppressCaptions = m.playbackControlsPreviousSuppressCaptions
-        end if
-        m.playbackControlsVideoCaptionsSuppressed = false
-        m.playbackControlsPreviousSuppressCaptions = false
-    end if
     UpdateSubtitleOverlayPosition()
 end sub
 
