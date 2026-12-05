@@ -683,6 +683,7 @@ sub PlayMedia()
     videoId = m.meta.id
     season = 1
     episode = 1
+    episodeName = ""
     if metaType = "movie" or metaType = "channel" or metaType = "tv"
         if videoId = invalid then return
     else
@@ -708,6 +709,15 @@ sub PlayMedia()
         videoId = sel.videoId
         season = sel.season
         episode = sel.episode
+        if videos <> invalid
+            for each v in videos
+                vSel = m.stores.episodes.callFunc("EpisodesResolveEpisodeSelection", m.meta.id, v)
+                if vSel <> invalid and vSel.videoId = videoId
+                    if v.name <> invalid then episodeName = v.name.ToStr().Trim()
+                    exit for
+                end if
+            end for
+        end if
     end if
     m.top.pushRequest = {
         screen: "streamsScreen"
@@ -724,6 +734,7 @@ sub PlayMedia()
             posterShape: m.meta.posterShape
             logo: m.meta.logo
             background: m.meta.background
+            episodeName: episodeName
             description: StreamDescription(m.meta)
             runtime: m.meta.runtime
         }

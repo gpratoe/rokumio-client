@@ -3,10 +3,13 @@ sub init()
     m.root = m.top
     m.scrim = m.top.FindNode("controlsScrim")
     m.logo = m.top.FindNode("mediaLogo")
+    m.episodeLabel = m.top.FindNode("episodeLabel")
     m.logoFadeIn = m.top.FindNode("logoFadeIn")
     m.logoFadeOut = m.top.FindNode("logoFadeOut")
     m.logoFadeInInterpolator = m.top.FindNode("logoFadeInInterpolator")
     m.logoFadeOutInterpolator = m.top.FindNode("logoFadeOutInterpolator")
+    m.episodeLabelFadeInInterpolator = m.top.FindNode("episodeLabelFadeInInterpolator")
+    m.episodeLabelFadeOutInterpolator = m.top.FindNode("episodeLabelFadeOutInterpolator")
     m.replayButton = m.top.FindNode("replayButton")
     m.subtitlesButton = m.top.FindNode("subtitlesButton")
     m.audioButton = m.top.FindNode("audioButton")
@@ -44,6 +47,7 @@ sub init()
     m.top.ObserveField("position", "onPositionChanged")
     m.top.ObserveField("duration", "Render")
     m.top.ObserveField("logoUri", "Render")
+    m.top.ObserveField("episodeLabel", "Render")
     m.top.ObserveField("replayLabel", "Render")
     m.top.ObserveField("subtitlesLabel", "Render")
     m.top.ObserveField("audioLabel", "Render")
@@ -67,10 +71,17 @@ sub ApplyLayout()
         m.scrim.width = layout.scrim.width
         m.scrim.height = layout.scrim.height
     end if
+    logoLayout = ActiveLogoLayout()
     if m.logo <> invalid
-        m.logo.width = layout.logo.width
-        m.logo.height = layout.logo.height
-        m.logo.translation = [layout.logo.x, layout.logo.y]
+        m.logo.width = logoLayout.width
+        m.logo.height = logoLayout.height
+        m.logo.translation = [logoLayout.x, logoLayout.y]
+    end if
+    if m.episodeLabel <> invalid
+        m.episodeLabel.width = layout.episodeLabel.width
+        m.episodeLabel.height = layout.episodeLabel.height
+        m.episodeLabel.translation = [layout.episodeLabel.x, layout.episodeLabel.y]
+        m.episodeLabel.color = Theme().textSecondary
     end if
     if m.logoFadeIn <> invalid then m.logoFadeIn.duration = layout.actions.logoFadeSeconds
     if m.logoFadeOut <> invalid then m.logoFadeOut.duration = layout.actions.logoFadeSeconds
@@ -223,14 +234,14 @@ sub Render()
         return
     end if
 
+    logoLayout = ActiveLogoLayout()
     if m.logo <> invalid
-        if m.logo.uri <> m.top.logoUri
-            m.logo.uri = m.top.logoUri
-            m.logo.translation = [m.layout.logo.x, m.layout.logo.y]
-        end if
+        if m.logo.uri <> m.top.logoUri then m.logo.uri = m.top.logoUri
+        m.logo.translation = [logoLayout.x, logoLayout.y]
         PositionLogoToVisibleEdge()
     end if
-    RenderLogo(m.mode = "progress" and m.top.logoUri <> "")
+    if m.episodeLabel <> invalid then m.episodeLabel.text = m.top.episodeLabel
+    RenderLogo(m.mode = "progress" and (m.top.logoUri <> "" or m.top.episodeLabel <> ""))
 
     m.replayButton.label = m.top.replayLabel
     m.replayButton.iconUri = m.layout.actions.replayIcon
@@ -269,46 +280,78 @@ sub PositionLogoToVisibleEdge()
     bitmapHeight = m.logo.bitmapHeight
     if bitmapWidth = invalid or bitmapHeight = invalid or bitmapWidth <= 0 or bitmapHeight <= 0 then return
 
-    logoLayout = m.layout.logo
+    logoLayout = ActiveLogoLayout()
     fitScale = logoLayout.width / bitmapWidth
     heightScale = logoLayout.height / bitmapHeight
     if heightScale < fitScale then fitScale = heightScale
     renderedWidth = bitmapWidth * fitScale
+    renderedHeight = bitmapHeight * fitScale
     horizontalLetterbox = Int((logoLayout.width - renderedWidth) / 2)
-    m.logo.translation = [logoLayout.x - horizontalLetterbox, logoLayout.y]
+    ' Bottom-align the visible logo inside the layout box so the label gap
+    ' below is consistent regardless of logo aspect ratio (scaleToFit centers
+    ' vertically by default, which makes the visual gap unpredictable).
+    verticalLetterbox = Int((logoLayout.height - renderedHeight) / 2)
+    m.logo.translation = [logoLayout.x - horizontalLetterbox, logoLayout.y + verticalLetterbox]
 end sub
+
+function ActiveLogoLayout() as object
+    if m.top <> invalid and m.top.episodeLabel <> invalid and m.top.episodeLabel <> "" and m.layout.seriesLogo <> invalid
+        return m.layout.seriesLogo
+    end if
+    return m.layout.logo
+end function
 
 sub RenderLogo(shouldShow as boolean)
     if m.logo = invalid then return
-    if not shouldShow or m.top.logoUri = ""
+    hasLogo = (m.top.logoUri <> "")
+    hasEpisode = (m.episodeLabel <> invalid and m.top.episodeLabel <> "")
+    showAny = (shouldShow and (hasLogo or hasEpisode))
+
+    if not showAny
         if not m.logoIsShown then return
         fromOpacity = m.logo.opacity
         if fromOpacity = invalid then fromOpacity = 1.0
         if m.logoFadeIn <> invalid then m.logoFadeIn.control = "stop"
         if m.logoFadeOutInterpolator <> invalid then m.logoFadeOutInterpolator.keyValue = [fromOpacity, 0.0]
+        if m.episodeLabelFadeOutInterpolator <> invalid then m.episodeLabelFadeOutInterpolator.keyValue = [fromOpacity, 0.0]
         if m.logoFadeOut <> invalid
             m.logoFadeOut.duration = m.layout.actions.logoFadeSeconds
             m.logoFadeOut.control = "stop"
             m.logoFadeOut.control = "start"
         else
             m.logo.opacity = 0.0
+            if m.episodeLabel <> invalid then m.episodeLabel.opacity = 0.0
         end if
+        if m.episodeLabel <> invalid then m.episodeLabel.visible = false
         m.logoIsShown = false
         return
     end if
 
-    if m.logoIsShown then return
+    if m.logoIsShown then
+        if m.episodeLabel <> invalid
+            m.episodeLabel.visible = hasEpisode
+            m.episodeLabel.opacity = m.logo.opacity
+        end if
+        return
+    end if
+
     fromOpacity = m.logo.opacity
     if fromOpacity = invalid then fromOpacity = 0.0
     if m.logoFadeOut <> invalid then m.logoFadeOut.control = "stop"
-    m.logo.visible = true
+    m.logo.visible = hasLogo
+    if m.episodeLabel <> invalid
+        m.episodeLabel.visible = hasEpisode
+        m.episodeLabel.opacity = fromOpacity
+    end if
     if m.logoFadeInInterpolator <> invalid then m.logoFadeInInterpolator.keyValue = [fromOpacity, 1.0]
+    if m.episodeLabelFadeInInterpolator <> invalid then m.episodeLabelFadeInInterpolator.keyValue = [fromOpacity, 1.0]
     if m.logoFadeIn <> invalid
         m.logoFadeIn.duration = m.layout.actions.logoFadeSeconds
         m.logoFadeIn.control = "stop"
         m.logoFadeIn.control = "start"
     else
         m.logo.opacity = 1.0
+        if m.episodeLabel <> invalid then m.episodeLabel.opacity = 1.0
     end if
     m.logoIsShown = true
 end sub

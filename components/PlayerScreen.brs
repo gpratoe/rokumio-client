@@ -175,6 +175,27 @@ function OnEnter(params as object) as void
     if m.playbackControls <> invalid
         m.playbackControls.logoUri = ""
         if params.logo <> invalid and params.logo <> "" then m.playbackControls.logoUri = params.logo
+        episodeLabel = ""
+        if params.metaType <> invalid and params.metaType.ToStr() = "series"
+            season = 0
+            episode = 0
+            if params.season <> invalid then season = Int(params.season)
+            if params.episode <> invalid then episode = Int(params.episode)
+            episodeName = ""
+            if params.episodeName <> invalid then episodeName = params.episodeName.ToStr().Trim()
+            prefix = ""
+            if season > 0 or episode > 0
+                prefix = Fill(Lang("common", "episodeMarker"), { season: season.ToStr(), episode: episode.ToStr() })
+            end if
+            if prefix <> "" and episodeName <> ""
+                episodeLabel = prefix + ": " + episodeName
+            else if prefix <> ""
+                episodeLabel = prefix
+            else
+                episodeLabel = episodeName
+            end if
+        end if
+        m.playbackControls.episodeLabel = episodeLabel
         m.playbackControls.replayLabel = Lang("player", "playbackReplay")
         m.playbackControls.subtitlesLabel = Lang("player", "captionsFallback")
         m.playbackControls.audioLabel = Lang("player", "subtitlePickerAudio")

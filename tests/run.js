@@ -6071,7 +6071,7 @@ function checkCustomSubtitleRendererContract() {
         !/PlaybackControlsFormatTime\(left\)/.test(progressBarBrs)) {
         err('progress display must use the tested timeline fraction and elapsed/remaining format helpers');
     }
-    if (!/RenderLogo\(m\.mode = "progress" and m\.top\.logoUri <> ""\)/.test(controlsBody('Render')) ||
+    if (!/RenderLogo\(m\.mode = "progress" and \(m\.top\.logoUri <> "" or m\.top\.episodeLabel <> ""\)\)/.test(controlsBody('Render')) ||
         !/m\.logoFadeOut\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
         !/m\.logoFadeIn\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
         !/AnimateGeometry\(focused\)/.test(progressBarBrs) ||

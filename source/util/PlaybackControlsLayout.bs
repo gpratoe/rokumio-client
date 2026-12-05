@@ -9,6 +9,8 @@ function PlaybackControlsLayout() as object
         ' x is the desired visible-image edge; PlaybackControls compensates for
         ' Poster scaleToFit letterboxing using the loaded bitmap dimensions.
         logo: { x: 150, y: 580, width: 560, height: 200 }
+        seriesLogo: { x: 150, y: 525, width: 560, height: 200 }
+        episodeLabel: { x: 150, y: 747, width: 900, height: 34 }
         actions: {
             count: 3
             x: 150
