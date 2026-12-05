@@ -1847,16 +1847,20 @@ sub StopTorrentStats()
     if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "stop"
     if m.torrentStatsTask <> invalid
         task = m.torrentStatsTask
-        m.torrentStatsTask = invalid
         task.UnobserveField("result")
         if task.state = "run" then task.control = "stop"
+        m.torrentStatsTask = invalid
     end if
 end sub
 
 sub RequestTorrentStats()
     if not m.torrentStatsIsTorrent then return
     if m.torrentStatsServerAddress = "" or m.torrentStatsInfoHash = "" then return
-    if m.torrentStatsTask <> invalid and m.torrentStatsTask.state = "run" then return
+    if m.torrentStatsTask <> invalid
+        if m.torrentStatsTask.state = "run" then return
+        m.torrentStatsTask.UnobserveField("result")
+        m.torrentStatsTask = invalid
+    end if
     task = CreateObject("roSGNode", "TorrentStatsTask")
     task.serverAddress = m.torrentStatsServerAddress
     task.infoHash = m.torrentStatsInfoHash
@@ -1887,9 +1891,9 @@ sub onTorrentStatsResult()
     task = m.torrentStatsTask
     if task = invalid then return
     result = task.result
-    if result = invalid then return
     task.UnobserveField("result")
     m.torrentStatsTask = invalid
+    if result = invalid then return
     if result.ok <> true then return
     peersText = "--"
     speedText = "--"
@@ -3226,7 +3230,7 @@ sub onBufferingStatusChanged()
     if pct = invalid then pct = 0
     if pct < 0 then pct = 0
     if pct > 100 then pct = 100
-    m.logoFront.clippingRect = [0, 0, Int(900 * pct / 100), 506]
+    if m.logoFront <> invalid then m.logoFront.clippingRect = [0, 0, Int(900 * pct / 100), 506]
     if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = Int(pct).ToStr() + "%"
     if not HasLogo() and m.noLogoBufferingGroup <> invalid and m.video.state = "buffering"
         m.noLogoBufferingGroup.visible = true

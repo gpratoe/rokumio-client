@@ -1,21 +1,14 @@
-' SubtitleSession - pure/testable subtitle selection and render-gating state.
+' SubtitleSession - pure/testable subtitle selection and auto-select state.
 '
-' PlayerScreen owns Video/Task/SceneGraph side effects. This session owns the
-' per-play subtitle decision state so resets, auto-select, and render gating
-' happen in one place.
+' PlayerScreen owns playback/cue/render side effects and the active cue state.
+' This session owns the per-play selection decisions so resets and auto-select
+' gating happen in one place.
 
 class SubtitleSession
     subtitleUserSelected as boolean
     audioUserSelected as boolean
     audioAutoSelectedTrack as string
-    selectedSource as string
-    selectedTrackName as string
-    selectedAddonIndex as integer
-    subtitleDelaySeconds as float
     hasPlayed as boolean
-    cueUrl as string
-    cues as object
-    activeCueIndex as integer
 
     sub new()
         m.ResetForPlay()
@@ -25,14 +18,7 @@ class SubtitleSession
         m.subtitleUserSelected = false
         m.audioUserSelected = false
         m.audioAutoSelectedTrack = ""
-        m.selectedSource = "off"
-        m.selectedTrackName = ""
-        m.selectedAddonIndex = -1
-        m.subtitleDelaySeconds = 0.0
         m.hasPlayed = false
-        m.cueUrl = ""
-        m.cues = []
-        m.activeCueIndex = -1
     end sub
 
     sub MarkHasPlayed()
@@ -59,36 +45,6 @@ class SubtitleSession
     function CanAutoSelectAudio() as boolean
         return m.audioUserSelected <> true
     end function
-
-    function CanRenderCustomSubtitles(nativeCaptionsActive as boolean) as boolean
-        if m.hasPlayed <> true then return false
-        if nativeCaptionsActive = true then return false
-        if m.selectedSource <> "addon" then return false
-        if m.cues = invalid or Type(m.cues) <> "roArray" or m.cues.Count() = 0 then return false
-        return true
-    end function
-
-    sub SetCueState(url as string, cues as object)
-        if url = invalid then url = ""
-        if cues = invalid or Type(cues) <> "roArray" then cues = []
-        m.cueUrl = url
-        m.cues = cues
-        m.activeCueIndex = -1
-    end sub
-
-    sub ClearCues()
-        m.cueUrl = ""
-        m.cues = []
-        m.activeCueIndex = -1
-    end sub
-
-    sub SetDelay(delaySeconds as dynamic)
-        m.subtitleDelaySeconds = SubtitleDelayClamp(delaySeconds)
-    end sub
-
-    sub ResetDelay()
-        m.subtitleDelaySeconds = 0.0
-    end sub
 
     function PreferredLangKey(preferredLang as dynamic) as string
         if preferredLang = invalid then return ""
