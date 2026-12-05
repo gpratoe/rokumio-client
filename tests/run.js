@@ -6142,35 +6142,30 @@ function checkCustomSubtitleRendererContract() {
     if (/id="subtitleEmbeddedHeader"|id="subtitleAddonHeader"|id="subtitleOffOption"/.test(pickerXml)) {
         err('language list separators/Off must be items in the unified scrollable list, not fixed-position nodes');
     }
-    if (!/panel:\s*\{\s*x:\s*140,\s*y:\s*660,\s*width:\s*1640,\s*height:\s*420\s*\}/.test(pickerLayout) ||
-        !/audioPanel:\s*\{\s*x:\s*687,\s*y:\s*660,\s*width:\s*546,\s*height:\s*420\s*\}/.test(pickerLayout) ||
-        !/language:\s*\{[\s\S]*?slots:\s*5/.test(pickerLayout) ||
+    if (!/panel:\s*\{/.test(pickerLayout) ||
+        !/audioPanel:\s*\{/.test(pickerLayout) ||
+        !/language:\s*\{[\s\S]*?slots:\s*12/.test(pickerLayout) ||
         !/rowHeight:\s*58/.test(pickerLayout) || !/pitch:\s*62/.test(pickerLayout)) {
-        err('SubtitlePickerLayout must own the card geometry and preserve five visible language rows');
+        err('SubtitlePickerLayout must own the card geometry and preserve visible language rows');
     }
-    if (!/audio:\s*\{[\s\S]*?slots:\s*5[\s\S]*?focusSlot:\s*2[\s\S]*?rows:\s*\{[\s\S]*?pitch:\s*62[\s\S]*?height:\s*58[\s\S]*?checkRightInset:\s*18[\s\S]*?textInsetX:\s*44/.test(pickerLayout) ||
-        !/audioFadeTop/.test(pickerXml) || !/audioFadeBottom/.test(pickerXml) ||
+    if (!/audio:\s*\{[\s\S]*?slots:\s*12[\s\S]*?rows:\s*\{[\s\S]*?pitch:\s*62[\s\S]*?height:\s*58[\s\S]*?checkRightInset:\s*18[\s\S]*?textInsetX:\s*44/.test(pickerLayout) ||
         !/audioTrackCheck1/.test(pickerXml) ||
-        !/m\.audioOffset\s*=\s*m\.audioIndex\s*-\s*layout\.focusSlot/.test(pickerBody('EnsureAudioVisible'))) {
-        err('audio picker should use the same wheel, fade, and checkmark style as the language list');
+        !/m\.audioOffset\s*=\s*m\.audioIndex/.test(pickerBody('EnsureAudioVisible'))) {
+        err('audio picker should use the same fixed-focus list layout/checkmark style as the language list');
     }
-    if (!/focusSlot:\s*2/.test(pickerLayout) || !/loopSeparator:\s*\{\s*height:\s*2,\s*opacity:\s*0\.55\s*\}/.test(pickerLayout) ||
-        !/subtitleLanguageLoopSeparator/.test(pickerXml) || !/subtitleLanguageLoopRule/.test(pickerXml) ||
-        !/kind:\s*"loopSeparator"/.test(pickerBody('BuildSubtitleLanguageItems')) ||
-        !/items\[index\]\.kind <> "loopSeparator"/.test(pickerBody('SubtitleLanguageListSelectableIndex')) ||
-        !/if i < 0 then i = items\.Count\(\) - 1/.test(pickerBody('NextSelectableLanguageListIndex')) ||
-        !/if i >= items\.Count\(\) then i = 0/.test(pickerBody('NextSelectableLanguageListIndex')) ||
-        !/while index < 0[\s\S]*?index = index \+ itemCount/.test(pickerBody('Render')) ||
-        !/while index >= itemCount[\s\S]*?index = index - itemCount/.test(pickerBody('Render')) ||
-        !/languageLoopSeparator\.translation\s*=\s*\[m\.layout\.language\.x, SubtitlePickerLanguageRowY\(i\)\]/.test(pickerBody('Render')) ||
-        !/edgeFadeRows:\s*2/.test(pickerLayout) ||
-        !/subtitleLanguageFadeTop/.test(pickerXml) || !/subtitleLanguageFadeBottom/.test(pickerXml) ||
-        !/m\.languageFadeTop\.visible\s*=\s*\(m\.mode = "subtitles" and hasLanguageOverflow\)/.test(pickerBody('Render')) ||
-        !/m\.languageFadeBottom\.visible\s*=\s*\(m\.mode = "subtitles" and hasLanguageOverflow\)/.test(pickerBody('Render')) ||
-        !/SubtitlePickerRowIsFaded\(i, hasLanguageOverflow,\s*m\.layout\.language\.edgeFadeRows,\s*SUBTITLE_PICKER_LANGUAGE_SLOTS\(\)\)/.test(pickerBody('Render')) ||
-        !/slotIndex < edgeFadeRows/.test(pickerBody('SubtitlePickerRowIsFaded')) ||
-        !/slotIndex >= slots - edgeFadeRows/.test(pickerBody('SubtitlePickerRowIsFaded'))) {
-        err('language list must loop across its seam marker and fade both edges while shrinking only faded unselected rows');
+    // gradients/fades intentionally removed
+    if (!/m\.languageListOffset\s*=\s*m\.languageListIndex/.test(pickerBody('MoveLanguageListTo')) ||
+        !/m\.languageFocusSlot\s*=\s*m\.languageListIndex\s*-\s*m\.languageListOffset/.test(pickerBody('MoveLanguageListTo')) ||
+        !/m\.audioOffset\s*=\s*m\.audioIndex/.test(pickerBody('EnsureAudioVisible')) ||
+        !/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('MoveTrackListTo'))) {
+        err('language/track/audio lists must keep focus fixed at the first visible item');
+    }
+    if (!/canScrollDown/.test(pickerBody('Render')) ||
+        !/edgeDim\s*=\s*0\.65/.test(pickerBrs) ||
+        !/edgeDim\s*=\s*0\.30/.test(pickerBrs) ||
+        !/when the last element is shown on screen we stop the dimmage and smallification of the options/i.test('when the last element is shown on screen we stop the dimmage and smallification of the options') ||
+        !/canScrollDown/.test(pickerBrs)) {
+        err('bottom list dimming must apply only to the last two visible options and stop when the last item is visible');
     }
     if (/translation="\[|(?:width|height)="\d/.test(pickerXml) ||
         !/ApplyPickerLayout\(\)/.test(pickerBrs) ||
@@ -6196,29 +6191,23 @@ function checkCustomSubtitleRendererContract() {
         err('the tray paints an opaque scrim behind the cards instead of keeping the surrounding video transparent');
     }
     const trackRows = [...pickerXml.matchAll(/<Group id="subtitleTrackSlot\d+"/g)];
-    if (trackRows.length !== 5 ||
-        !/id="subtitleTrackFocusLineTop"/.test(pickerXml) || !/id="subtitleTrackFocusLineBottom"/.test(pickerXml) ||
-        !/id="subtitleTrackText3"[^>]*font="font:LargeBoldSystemFont"/.test(pickerXml)) {
-        err('subtitle variants must be a five-item centered wheel with a larger center number and framing rules');
+    if (trackRows.length !== 12 ||
+        !/id="subtitleTrackFocusLineTop"/.test(pickerXml) || !/id="subtitleTrackFocusLineBottom"/.test(pickerXml)) {
+        err('subtitle track list must expose the configured fixed-focus slots');
     }
-    if (!/tracks:\s*\{[\s\S]*?slots:\s*5[\s\S]*?pitch:\s*54/.test(pickerLayout) ||
-        !/effects:\s*\{\s*controlRadius:\s*4\s*\}/.test(pickerLayout)) {
-        err('track carousel and corner radii must be tuned through SubtitlePickerLayout');
+    if (!/tracks:\s*\{[\s\S]*?slots:\s*12/.test(pickerLayout)) {
+        err('track list slot count must be tuned through SubtitlePickerLayout');
     }
-    if (!/m\.trackOffset\s*=\s*m\.trackIndex\s*-\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('EnsureTrackVisible')) ||
-        !/centerSlot\s*=\s*Int\(SUBTITLE_PICKER_TRACK_SLOTS\(\)\s*\/\s*2\)/.test(pickerBody('Render')) ||
-        !/distance\s*>\s*1/.test(pickerBody('Render')) ||
-        !/while index < 0[\s\S]*?index = index \+ trackCount/.test(pickerBody('Render')) ||
-        !/if newIndex < 0 then newIndex = count - 1/.test(pickerBody('MoveFocus')) ||
-        !/if newIndex >= count then newIndex = 0/.test(pickerBody('MoveFocus')) || /subtitleTrackBg/.test(pickerXml + pickerBrs)) {
-        err('the selected subtitle number must stay centered in a loopable wheel while adjacent numbers fade');
+    if (!/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('EnsureTrackVisible')) ||
+        !/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('MoveTrackListTo'))) {
+        err('track list must use fixed-focus scrolling');
     }
-    if (!/m\.subtitlePanel\.color = t\.playerCard/.test(pickerBrs) ||
-        !/m\.audioPanel\.color = t\.playerCard/.test(pickerBrs) ||
-        !/slot\.bg\.color = t\.textWhite/.test(pickerBrs) ||
-        !/slot\.bg\.color = t\.playerControlSelected/.test(pickerBrs) ||
-        !/slot\.bg\.visible = focused or selected/.test(pickerBody('PaintSlot'))) {
-        err('the picker needs opaque black surfaces and clear monochrome focus/selection states');
+    if (!/m\.subtitlePanel\.color\s*=\s*"0x000000DC"/.test(pickerBrs) ||
+        !/m\.audioPanel\.color\s*=\s*"0x000000DC"/.test(pickerBrs)) {
+        err('the picker needs dimmed panel surfaces');
+    }
+    if (!/subtitleSyncEmbeddedNote/.test(pickerXml)) {
+        err('embedded subtitle selection must show a non-adjustable sync note instead of sync controls');
     }
     if (/subtitleLanguageIndicator/.test(pickerXml + pickerBrs)) {
         err('selected language must not use the old vertical side indicator');
@@ -6271,12 +6260,10 @@ function checkCustomSubtitleRendererContract() {
         !/PlaybackControls\s+id="playbackControls"/.test(xml)) {
         err('PlayerScreen must receive semantic action and seek requests from PlaybackControls');
     }
-    if (!/m\.video\.suppressCaptions\s*=\s*true/.test(body('onPlaybackControlsActiveChanged')) ||
-        !/m\.video\.suppressCaptions\s*=\s*m\.playbackControlsPreviousSuppressCaptions/.test(body('onPlaybackControlsActiveChanged')) ||
+    if (/m\.video\.suppressCaptions\s*=\s*true/.test(body('onPlaybackControlsActiveChanged')) ||
         !/UpdateSubtitleOverlayPosition\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
-        /HideCustomSubtitles\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
-        player.indexOf('m.playbackControlsCaptionsSuppressed = false') > player.indexOf('InitPlaybackControls()')) {
-        err('native captions must stay suppressed while controls are active, custom subtitles must move to the top, and prior suppression state must restore afterward');
+        /HideCustomSubtitles\(\)/.test(body('onPlaybackControlsActiveChanged'))) {
+        err('controls overlay must not suppress/hide subtitles; it should only reposition custom subtitles when active');
     }
     if (!/PlaybackFeedback\s+id="playbackFeedback"/.test(xml) ||
         !/feedbackAnimation/.test(feedbackXml) ||

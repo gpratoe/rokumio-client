@@ -1,25 +1,34 @@
 ' Single source of truth for the SubtitlePicker's geometry. Change these values
 ' to tune the tray; ApplyPickerLayout and the row/section renderers consume them.
 function SubtitlePickerLayout() as object
+    panelX = 0
+    panelY = 0
+    panelW = 680
+    panelH = 1080
+    contentX = panelX + 56
+    contentW = panelW - 112
+    headerY = panelY + 90
+    tabW = 170
+    listY = panelY + 170
     return {
-        panel: { x: 140, y: 660, width: 1640, height: 420 }
-        audioPanel: { x: 687, y: 660, width: 546, height: 420 }
-        title: { x: 180, y: 686, width: 1560, height: 34 }
-        languageHeader: { x: 180, y: 690, width: 466, height: 26 }
-        trackHeader: { x: 726, y: 690, width: 466, height: 26 }
-        syncHeader: { x: 1272, y: 690, width: 466, height: 26 }
-        leftDivider: { x: 140, y: 686, width: 2, height: 380 }
-        divider: { x: 686, y: 686, width: 2, height: 380 }
-        syncDivider: { x: 1232, y: 686, width: 2, height: 380 }
-        rightDivider: { x: 1778, y: 686, width: 2, height: 380 }
-        empty: { x: 180, y: 810, width: 452, height: 48 }
+        panel: { x: panelX, y: panelY, width: panelW, height: panelH }
+        audioPanel: { x: panelX, y: panelY, width: panelW, height: panelH }
+        title: { x: contentX, y: panelY + 40, width: contentW, height: 0 }
+        languageHeader: { x: contentX, y: headerY, width: tabW, height: 34 }
+        trackHeader: { x: contentX + tabW + 30, y: headerY, width: 130, height: 34 }
+        syncHeader: { x: contentX + tabW + 180, y: headerY, width: 130, height: 34 }
+        leftDivider: { x: panelX, y: panelY, width: 0, height: 0 }
+        divider: { x: panelX, y: panelY, width: 0, height: 0 }
+        syncDivider: { x: panelX, y: panelY, width: 0, height: 0 }
+        rightDivider: { x: panelX, y: panelY, width: 0, height: 0 }
+        empty: { x: contentX, y: listY + 60, width: contentW, height: 48 }
         language: {
-            slots: 5
+            slots: 12
             focusSlot: 2
-            x: 190
-            y: 762
+            x: contentX
+            y: listY
             pitch: 62
-            width: 452
+            width: contentW
             rowHeight: 58
             checkWidth: 34
             checkHeight: 34
@@ -34,48 +43,60 @@ function SubtitlePickerLayout() as object
             separatorGap: 12
             separatorRightInset: 0
             loopSeparator: { height: 2, opacity: 0.55 }
-            edgeFadeRows: 2
+            edgeFadeRows: 3
             edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
             edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
         }
         tracks: {
-            slots: 5
-            x: 859
-            y: 790
-            pitch: 54
-            width: 200
-            height: 48
-            focusLineX: 829
-            focusLineWidth: 260
-            focusLineHeight: 2
-            focusLineTopY: 892
-            focusLineBottomY: 949
+            slots: 12
+            focusSlot: 2
+            x: contentX
+            y: listY
+            pitch: 62
+            width: contentW
+            rowHeight: 58
+            checkWidth: 34
+            checkHeight: 34
+            checkRightInset: 18
+            textInsetX: 44
+            textInsetY: 12
+            textHeight: 34
+            textRightInset: 64
+            sectionLabelHeight: 34
+            separatorFont: "font:SmallestSystemFont"
+            separatorLineHeight: 2
+            separatorGap: 12
+            separatorRightInset: 0
+            loopSeparator: { height: 2, opacity: 0.55 }
+            edgeFadeRows: 3
+            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
+            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
         }
         sync: {
-            x: 1232
-            y: 790
-            width: 546
-            height: 260
+            x: panelX
+            y: listY
+            width: panelW
+            height: 360
             buttonSize: 56
             buttonIconSize: 34
-            plusY: 796
-            valueY: 866
+            plusY: listY + 40
+            valueY: listY + 120
             valueHeight: 56
-            minusY: 936
-            hintY: 1010
+            minusY: listY + 200
+            hintY: listY + 290
             hintHeight: 28
             disabledOpacity: 0.35
         }
         audio: {
-            slots: 5
+            slots: 12
             focusSlot: 2
-            header: { x: 727, y: 690, width: 466, height: 26 }
-            empty: { x: 727, y: 893, width: 466, height: 34 }
+            header: { x: contentX, y: headerY, width: tabW, height: 34 }
+            empty: { x: contentX, y: listY + 60, width: contentW, height: 34 }
             rows: {
-                x: 727
-                y: 762
+                x: contentX
+                y: listY
                 pitch: 62
-                width: 466
+                width: contentW
                 height: 58
                 checkWidth: 34
                 checkHeight: 34
@@ -85,7 +106,7 @@ function SubtitlePickerLayout() as object
                 textRightInset: 64
                 textHeight: 34
             }
-            edgeFadeRows: 2
+            edgeFadeRows: 3
             edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
             edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
             loopSeparator: { height: 2, opacity: 0.55 }

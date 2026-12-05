@@ -66,6 +66,13 @@
                 <Group id="subtitleLanguageSlot3" visible="false"><Rectangle id="subtitleLanguageBg3" /><Poster id="subtitleLanguageCheck3" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText3" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <Group id="subtitleLanguageSlot4" visible="false"><Rectangle id="subtitleLanguageBg4" /><Poster id="subtitleLanguageCheck4" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText4" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <Group id="subtitleLanguageSlot5" visible="false"><Rectangle id="subtitleLanguageBg5" /><Poster id="subtitleLanguageCheck5" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText5" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot6" visible="false"><Rectangle id="subtitleLanguageBg6" /><Poster id="subtitleLanguageCheck6" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText6" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot7" visible="false"><Rectangle id="subtitleLanguageBg7" /><Poster id="subtitleLanguageCheck7" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText7" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot8" visible="false"><Rectangle id="subtitleLanguageBg8" /><Poster id="subtitleLanguageCheck8" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText8" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot9" visible="false"><Rectangle id="subtitleLanguageBg9" /><Poster id="subtitleLanguageCheck9" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText9" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot10" visible="false"><Rectangle id="subtitleLanguageBg10" /><Poster id="subtitleLanguageCheck10" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText10" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot11" visible="false"><Rectangle id="subtitleLanguageBg11" /><Poster id="subtitleLanguageCheck11" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText11" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleLanguageSlot12" visible="false"><Rectangle id="subtitleLanguageBg12" /><Poster id="subtitleLanguageCheck12" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleLanguageText12" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <SubtitlePickerSection id="subtitleEmbeddedSection" />
                 <SubtitlePickerSection id="subtitleAddonsSection" />
                 <Group id="subtitleLanguageLoopSeparator" visible="false">
@@ -76,11 +83,18 @@
 
                 <Rectangle id="subtitleTrackFocusLineTop" visible="false" />
                 <Rectangle id="subtitleTrackFocusLineBottom" visible="false" />
-                <Group id="subtitleTrackSlot1" visible="false"><Label id="subtitleTrackText1" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
-                <Group id="subtitleTrackSlot2" visible="false"><Label id="subtitleTrackText2" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
-                <Group id="subtitleTrackSlot3" visible="false"><Label id="subtitleTrackText3" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
-                <Group id="subtitleTrackSlot4" visible="false"><Label id="subtitleTrackText4" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
-                <Group id="subtitleTrackSlot5" visible="false"><Label id="subtitleTrackText5" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" /></Group>
+                <Group id="subtitleTrackSlot1" visible="false"><Rectangle id="subtitleTrackBg1" /><Poster id="subtitleTrackCheck1" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText1" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot2" visible="false"><Rectangle id="subtitleTrackBg2" /><Poster id="subtitleTrackCheck2" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText2" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot3" visible="false"><Rectangle id="subtitleTrackBg3" /><Poster id="subtitleTrackCheck3" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText3" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot4" visible="false"><Rectangle id="subtitleTrackBg4" /><Poster id="subtitleTrackCheck4" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText4" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot5" visible="false"><Rectangle id="subtitleTrackBg5" /><Poster id="subtitleTrackCheck5" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText5" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot6" visible="false"><Rectangle id="subtitleTrackBg6" /><Poster id="subtitleTrackCheck6" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText6" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot7" visible="false"><Rectangle id="subtitleTrackBg7" /><Poster id="subtitleTrackCheck7" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText7" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot8" visible="false"><Rectangle id="subtitleTrackBg8" /><Poster id="subtitleTrackCheck8" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText8" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot9" visible="false"><Rectangle id="subtitleTrackBg9" /><Poster id="subtitleTrackCheck9" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText9" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot10" visible="false"><Rectangle id="subtitleTrackBg10" /><Poster id="subtitleTrackCheck10" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText10" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot11" visible="false"><Rectangle id="subtitleTrackBg11" /><Poster id="subtitleTrackCheck11" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText11" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="subtitleTrackSlot12" visible="false"><Rectangle id="subtitleTrackBg12" /><Poster id="subtitleTrackCheck12" uri="pkg:/images/check.png" visible="false" /><Label id="subtitleTrackText12" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
 
                 <Group id="subtitleSyncGroup">
                     <Rectangle id="subtitleSyncPlusHighlight" visible="false" />
@@ -89,6 +103,7 @@
                     <Rectangle id="subtitleSyncMinusHighlight" visible="false" />
                     <Label id="subtitleSyncMinus" text="-" font="font:LargeBoldSystemFont" horizAlign="center" vertAlign="center" />
                     <Label id="subtitleSyncHint" font="font:SmallestSystemFont" horizAlign="center" vertAlign="center" wrap="true" />
+                    <Label id="subtitleSyncEmbeddedNote" font="font:SmallSystemFont" horizAlign="center" vertAlign="center" wrap="true" visible="false" />
                 </Group>
             </Group>
 
@@ -105,6 +120,13 @@
                 <Group id="audioTrackSlot3" visible="false"><Rectangle id="audioTrackBg3" /><Poster id="audioTrackCheck3" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText3" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <Group id="audioTrackSlot4" visible="false"><Rectangle id="audioTrackBg4" /><Poster id="audioTrackCheck4" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText4" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <Group id="audioTrackSlot5" visible="false"><Rectangle id="audioTrackBg5" /><Poster id="audioTrackCheck5" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText5" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot6" visible="false"><Rectangle id="audioTrackBg6" /><Poster id="audioTrackCheck6" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText6" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot7" visible="false"><Rectangle id="audioTrackBg7" /><Poster id="audioTrackCheck7" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText7" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot8" visible="false"><Rectangle id="audioTrackBg8" /><Poster id="audioTrackCheck8" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText8" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot9" visible="false"><Rectangle id="audioTrackBg9" /><Poster id="audioTrackCheck9" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText9" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot10" visible="false"><Rectangle id="audioTrackBg10" /><Poster id="audioTrackCheck10" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText10" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot11" visible="false"><Rectangle id="audioTrackBg11" /><Poster id="audioTrackCheck11" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText11" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
+                <Group id="audioTrackSlot12" visible="false"><Rectangle id="audioTrackBg12" /><Poster id="audioTrackCheck12" uri="pkg:/images/check.png" visible="false" /><Label id="audioTrackText12" font="font:LargeSystemFont" vertAlign="center" wrap="false" /></Group>
                 <Group id="audioLoopSeparator" visible="false">
                     <Rectangle id="audioLoopRule" />
                 </Group>
