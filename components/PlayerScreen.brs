@@ -89,6 +89,7 @@ sub init()
     if m.video.HasField("availableSubtitleTracks") then m.video.ObserveField("availableSubtitleTracks", "onAvailableSubtitleTracksChanged")
     if m.video.HasField("availableAudioTracks") then m.video.ObserveField("availableAudioTracks", "onAudioTracksChanged")
     if m.video.HasField("audioTrack") then m.video.ObserveField("audioTrack", "onAudioTrackChanged")
+    if m.video.HasField("currentAudioTrack") then m.video.ObserveField("currentAudioTrack", "onAudioTrackChanged")
     m.resolveTask = invalid
     m.subtitleTask = invalid
     m.subtitleParams = invalid
@@ -2129,28 +2130,21 @@ sub RefreshOpenSubtitlePickerData()
     else
         m.subtitlePicker.audioTracks = []
     end if
+    m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
 end sub
 
 sub onAudioTracksChanged()
     m.audioTrackOptions = BuildAudioTrackOptions()
     ConfigurePlaybackControls()
-    ApplyAutoAudioSelection()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         if m.video <> invalid and m.video.HasField("availableAudioTracks")
             m.subtitlePicker.audioTracks = m.video.availableAudioTracks
         end if
+        m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
     end if
 end sub
 
 sub onAudioTrackChanged()
-    if not m.audioApplyingAuto and m.playStarted and not m.subtitleSession.audioUserSelected
-        currentTrack = CurrentAudioTrack()
-        if currentTrack <> "" and currentTrack = m.subtitleSession.audioAutoSelectedTrack
-            ' likely programmatic auto-selection
-        else
-            m.subtitleSession.audioUserSelected = true
-        end if
-    end if
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
         m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
     end if
@@ -2294,10 +2288,18 @@ function AudioTrackIdentifier(track as object) as string
 end function
 
 function CurrentAudioTrack() as string
-    if m.video = invalid or not m.video.HasField("audioTrack") then return ""
-    track = m.video.audioTrack
-    if track = invalid then return ""
-    return track.ToStr()
+    if m.video = invalid then return ""
+    ' currentAudioTrack is what is actually playing (including Roku auto-selection).
+    ' audioTrack is only the user-selected track and may be empty when auto-selected.
+    if m.video.HasField("currentAudioTrack")
+        track = m.video.currentAudioTrack
+        if track <> invalid and track.ToStr() <> "" then return track.ToStr()
+    end if
+    if m.video.HasField("audioTrack")
+        track = m.video.audioTrack
+        if track <> invalid then return track.ToStr()
+    end if
+    return ""
 end function
 
 function AudioTrackDisplayLabel(track as object) as string
@@ -2495,43 +2497,6 @@ sub ApplyAutoSubtitleSelection()
     m.subtitleApplyingAuto = false
 end sub
 
-' Roku exposes caption preference but no audio-preferred-language BrightScript
-' getter. Use caption preference as proxy, then UI locale.
-function PreferredAudioLanguage() as string
-    return PreferredSubtitleLanguage()
-end function
-
-sub ApplyAutoAudioSelection()
-    if m.subtitleSession.audioUserSelected then return
-    if m.video = invalid or not m.video.HasField("availableAudioTracks") or not m.video.HasField("audioTrack") then return
-    tracks = m.video.availableAudioTracks
-    if tracks = invalid or Type(tracks) <> "roArray" or tracks.Count() = 0 then return
-
-    preferredKey = PreferredSubtitleLangKey(PreferredAudioLanguage())
-    if preferredKey = "" then return
-
-    currentTrack = CurrentAudioTrack()
-    for each track in tracks
-        identifier = AudioTrackIdentifier(track)
-        if identifier = "" then continue for
-        langCode = AudioTrackLanguageCode(track)
-        trackKey = PreferredSubtitleLangKey(langCode)
-        if trackKey = "" and track <> invalid and Type(track) = "roAssociativeArray"
-            trackKey = PreferredSubtitleLangKey(track.LookupCI("name"))
-        end if
-        if trackKey = preferredKey
-            if identifier = currentTrack
-                m.subtitleSession.audioAutoSelectedTrack = identifier
-                return
-            end if
-            m.audioApplyingAuto = true
-            m.subtitleSession.audioAutoSelectedTrack = identifier
-            m.video.audioTrack = identifier
-            m.audioApplyingAuto = false
-            return
-        end if
-    end for
-end sub
 
 sub OpenSubtitlePicker(entryButton = 1 as integer)
     if m.video = invalid or m.subtitlePicker = invalid

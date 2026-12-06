@@ -185,6 +185,7 @@ sub init()
     m.top.ObserveField("open", "onOpenChanged")
     m.top.ObserveField("subtitleTracks", "onDataChanged")
     m.top.ObserveField("audioTracks", "onDataChanged")
+    m.top.ObserveField("selectedAudioTrack", "onDataChanged")
     m.top.ObserveField("subtitleDelaySeconds", "onDelayChanged")
     m.top.ObserveField("subtitleDelayEnabled", "onDelayChanged")
     RefreshPickerTexts()
@@ -498,7 +499,8 @@ sub OpenPicker()
     BuildTrackOptions()
     m.audioOptions = BuildAudioOptions(m.top.audioTracks)
     m.audioIndex = AudioOptionForSelection(m.audioOptions, m.selectedAudioTrack)
-    if m.audioOptions.Count() > 0 and m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
+    if m.audioIndex < 0 then m.audioIndex = 0
+    if m.audioOptions.Count() > 0 and m.audioIndex < m.audioOptions.Count() and m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
         for i = 0 to m.audioOptions.Count() - 1
             if m.audioOptions[i] = invalid or m.audioOptions[i].kind <> "loopSeparator"
                 m.audioIndex = i
@@ -506,12 +508,7 @@ sub OpenPicker()
             end if
         end for
     end if
-    if m.selectedAudioTrack = "" and m.audioOptions.Count() > 0 and m.audioIndex >= 0 and m.audioIndex < m.audioOptions.Count()
-        opt = m.audioOptions[m.audioIndex]
-        if opt <> invalid and opt.kind <> "loopSeparator" and opt.track <> invalid and opt.track <> ""
-            m.selectedAudioTrack = opt.track
-        end if
-    end if
+    ' Do not guess selection when current audio track is unknown.
     EnsureAudioVisible()
 
     m.isOpen = true
@@ -538,6 +535,10 @@ end sub
 sub RefreshPicker()
     m.subtitleTracks = []
     if m.top.subtitleTracks <> invalid then m.subtitleTracks = m.top.subtitleTracks
+    m.selectedTrackName = m.top.selectedSubtitleTrackName
+    m.selectedSource = m.top.selectedSubtitleSource
+    m.selectedSubtitleIndex = m.top.selectedSubtitleIndex
+    m.selectedAudioTrack = m.top.selectedAudioTrack
     groups = RebuildSubtitleLanguageGroups(m.subtitleTracks)
     m.embeddedLanguages = groups.embedded
     m.addonLanguages = groups.addon
@@ -548,27 +549,17 @@ sub RefreshPicker()
     EnsureLanguageVisible()
     BuildTrackOptions()
     m.audioOptions = BuildAudioOptions(m.top.audioTracks)
-    if m.audioIndex >= m.audioOptions.Count() then m.audioIndex = m.audioOptions.Count() - 1
+    m.audioIndex = AudioOptionForSelection(m.audioOptions, m.selectedAudioTrack)
     if m.audioIndex < 0 then m.audioIndex = 0
-    if m.audioOptions.Count() > 0
-        if m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
-            m.audioIndex = AudioOptionForSelection(m.audioOptions, m.selectedAudioTrack)
-        end if
-        if m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
-            for i = 0 to m.audioOptions.Count() - 1
-                if m.audioOptions[i] = invalid or m.audioOptions[i].kind <> "loopSeparator"
-                    m.audioIndex = i
-                    exit for
-                end if
-            end for
-        end if
+    if m.audioOptions.Count() > 0 and m.audioIndex >= 0 and m.audioIndex < m.audioOptions.Count() and m.audioOptions[m.audioIndex] <> invalid and m.audioOptions[m.audioIndex].kind = "loopSeparator"
+        for i = 0 to m.audioOptions.Count() - 1
+            if m.audioOptions[i] = invalid or m.audioOptions[i].kind <> "loopSeparator"
+                m.audioIndex = i
+                exit for
+            end if
+        end for
     end if
-    if m.selectedAudioTrack = "" and m.audioOptions.Count() > 0 and m.audioIndex >= 0 and m.audioIndex < m.audioOptions.Count()
-        opt = m.audioOptions[m.audioIndex]
-        if opt <> invalid and opt.kind <> "loopSeparator" and opt.track <> invalid and opt.track <> ""
-            m.selectedAudioTrack = opt.track
-        end if
-    end if
+    ' Do not guess selection when current audio track is unknown.
     EnsureAudioVisible()
     Render()
 end sub
@@ -763,22 +754,41 @@ function BuildAudioOptions(audioTracks as object) as object
     if audioTracks = invalid or Type(audioTracks) <> "roArray" then return options
     for each track in audioTracks
         identifier = AudioTrackIdentifier(track)
+        if identifier = "" then identifier = SubtitleTextValue(track.LookupCI("TrackName"))
+        if identifier = "" then identifier = SubtitleTextValue(track.LookupCI("Language"))
         if identifier <> ""
             langCode = AudioTrackLanguageCode(track)
             langInfo = SubtitleLanguageInfo({ lang: langCode })
             useArabicFont = SubtitleLanguageUsesArabicFont(langInfo.key)
-            options.Push({ track: identifier, label: AudioTrackDisplayLabel(track), languageKey: langInfo.key, arabicFont: useArabicFont })
+            options.Push({ track: identifier, label: AudioTrackDisplayLabel(track), languageKey: langInfo.key, arabicFont: useArabicFont, trackName: SubtitleTextValue(track.LookupCI("TrackName")), languageCode: LCase(SubtitleTextValue(track.LookupCI("Language"))) })
         end if
     end for
     return options
 end function
 
 function AudioOptionForSelection(options as object, selectedAudioTrack as string) as integer
-    if options = invalid or options.Count() = 0 then return 0
+    if options = invalid or options.Count() = 0 then return -1
+    selected = ""
+    if selectedAudioTrack <> invalid then selected = selectedAudioTrack.ToStr()
+    if selected = "" then return -1
     for i = 0 to options.Count() - 1
-        if options[i].track = selectedAudioTrack then return i
+        if options[i].track = selected then return i
     end for
-    return 0
+    selectedLc = LCase(selected)
+    for i = 0 to options.Count() - 1
+        if LCase(options[i].track.ToStr()) = selectedLc then return i
+    end for
+    for i = 0 to options.Count() - 1
+        opt = options[i]
+        if opt <> invalid
+            tn = ""
+            if opt.trackName <> invalid then tn = opt.trackName.ToStr()
+            lc = ""
+            if opt.languageCode <> invalid then lc = opt.languageCode.ToStr()
+            if (tn <> "" and tn = selected) or (lc <> "" and lc = selectedLc) then return i
+        end if
+    end for
+    return -1
 end function
 
 sub MoveLanguageListTo(newIndex as integer, delta as integer)
