@@ -85,6 +85,9 @@
         <function name="SettingsGetHiddenHomeCatalogs" />
         <function name="SettingsGetLanguage" />
         <function name="SettingsGetServerAddress" />
+        <function name="SettingsGetSubtitleSize" />
+        <function name="SettingsGetSubtitleStyle" />
+        <function name="SettingsGetSubtitleColor" />
         <function name="SettingsIsHomeCatalogVisible" />
         <function name="SettingsSaveFailed" />
         <function name="SettingsSetAudioPassthrough" />
@@ -93,6 +96,9 @@
         <function name="SettingsSetHomeCatalogVisible" />
         <function name="SettingsSetLanguage" />
         <function name="SettingsSetServerAddress" />
+        <function name="SettingsSetSubtitleSize" />
+        <function name="SettingsSetSubtitleStyle" />
+        <function name="SettingsSetSubtitleColor" />
         <function name="SwitchSession" />
         <function name="TextsFor" />
         <function name="TimeNowIso" />

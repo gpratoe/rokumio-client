@@ -166,6 +166,7 @@ function OnEnter(params as object) as void
     ' pushed with a stream — never re-entered from a settings screen — so the
     ' pull here is the one that matters.
     RefreshTexts()
+    ApplyCaptionSettings()
     if params = invalid or params.stream = invalid then return
     m.playParams = params
     m.saved = false
@@ -1106,6 +1107,23 @@ sub InitCustomSubtitles()
     UpdateCaptionMeasureFont()
     ApplyCaptionStyle()
     HideCustomSubtitles()
+end sub
+
+' Rebuild the caption look from the Settings choices (size, plate, color) and
+' repaint. The style object is built in CaptionStyle.bs so the look still has a
+' single source of truth.
+sub ApplyCaptionSettings()
+    size = "medium"
+    styleMode = "default"
+    colorMode = "white"
+    if m.stores <> invalid
+        size = m.stores.settings.callFunc("SettingsGetSubtitleSize")
+        styleMode = m.stores.settings.callFunc("SettingsGetSubtitleStyle")
+        colorMode = m.stores.settings.callFunc("SettingsGetSubtitleColor")
+    end if
+    m.captionStyle = CaptionStyleForSettings(size, styleMode, colorMode)
+    UpdateCaptionMeasureFont()
+    ApplyCaptionStyle()
 end sub
 
 ' Keep the hidden Label's Font in step with the visible caption Font, then use

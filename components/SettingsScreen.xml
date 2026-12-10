@@ -17,6 +17,7 @@
     <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/TorrentProfile.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/CacheSize.brs" />
+    <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
 
     <children>
         <Rectangle id="settingsBg" width="1920" height="1080" color="0x0" />
@@ -71,6 +72,17 @@
                 horizAlign="center"
                 vertAlign="top"
                 wrap="true" />
+
+            <!-- Subtitle appearance preview: two sample caption lines drawn
+                 with the saved size, plate and text color instead of a
+                 paragraph of explanation. -->
+            <Group id="subtitlePreview" translation="[40, 150]" visible="false">
+                <Font id="subtitlePreviewFont" uri="pkg:/fonts/LiberationSans-Bold.ttf" size="48" />
+                <Rectangle id="subtitlePreviewBg1" />
+                <Label id="subtitlePreviewLine1" font="dictionary:subtitlePreviewFont" vertAlign="center" />
+                <Rectangle id="subtitlePreviewBg2" />
+                <Label id="subtitlePreviewLine2" font="dictionary:subtitlePreviewFont" vertAlign="center" />
+            </Group>
         </Group>
 
         <!-- Status line below the options window. -->

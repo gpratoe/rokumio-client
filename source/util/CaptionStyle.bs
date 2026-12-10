@@ -46,6 +46,29 @@ function CaptionStyleDefaults() as object
     }
 end function
 
+' User-selectable caption sizes, in the same font-size units as the default.
+' Medium is the tuned default; small and large scale around it.
+function CaptionFontSizeForSetting(size as string) as integer
+    if size = "small" then return 36
+    if size = "large" then return 64
+    return 48
+end function
+
+' The full caption look for the Settings choices. Kept here (not in
+' PlayerScreen) so it stays pure and testable, and so every caller derives from
+' CaptionStyleDefaults instead of restating the look.
+'
+'   size  : "small" | "medium" | "large"
+'   style : "default" (plain text) | "box" (black plate behind each line)
+'   color : "white" | "yellow"
+function CaptionStyleForSettings(size as string, style as string, color as string) as object
+    caption = CaptionStyleDefaults()
+    caption.fontSize = CaptionFontSizeForSetting(size)
+    if style = "box" then caption.backgroundOpacity = 1.0
+    if color = "yellow" then caption.textColor = "0xFFFF00FF"
+    return caption
+end function
+
 ' The renderer works in the 1920x1080 SceneGraph coordinate system. Keeping the
 ' row height, gap and box width here makes the overlay follow CaptionStyleDefaults
 ' instead of hard-coding a fixed box.

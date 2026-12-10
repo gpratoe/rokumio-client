@@ -48,6 +48,16 @@ sub init()
     m.infoWarn = m.top.FindNode("infoWarn")
     m.infoBody = m.top.FindNode("infoBody")
     m.infoPlate = m.top.FindNode("infoPlate")
+    m.subtitlePreview = m.top.FindNode("subtitlePreview")
+    m.subtitlePreviewFont = m.top.FindNode("subtitlePreviewFont")
+    m.subtitlePreviewLines = [
+        m.top.FindNode("subtitlePreviewLine1")
+        m.top.FindNode("subtitlePreviewLine2")
+    ]
+    m.subtitlePreviewBgs = [
+        m.top.FindNode("subtitlePreviewBg1")
+        m.top.FindNode("subtitlePreviewBg2")
+    ]
 
     palette = Theme()
     m.title.color = palette.textPrimary
@@ -255,6 +265,7 @@ function SectionDefinitions() as object
     sections = []
     sections.Push({ id: "general", rows: ["account", "language"] })
     sections.Push({ id: "home", rows: ["homeRows"] })
+    sections.Push({ id: "subtitles", rows: ["subtitleSize", "subtitleStyle", "subtitleColor"] })
     server = ["server", "audioPassthrough", "audioTransmux", "directPlay", "torrentProfile", "cacheSize", "testServer"]
     ' The two diagnostic rows are appended last and only once the gesture has
     ' revealed them, so they stay out of the way of the rows people use.
@@ -271,6 +282,7 @@ end function
 function SectionLabel(id as string) as string
     if id = "general" then return Lang("settings", "sectionGeneral")
     if id = "home" then return Lang("settings", "sectionHome")
+    if id = "subtitles" then return Lang("settings", "sectionSubtitles")
     if id = "server" then return Lang("settings", "sectionServer")
     return id
 end function
@@ -286,6 +298,12 @@ function RowLabel(action as string) as string
         return Lang("settings", "rowLanguage")
     else if action = "homeRows" then
         return Lang("settings", "rowHomeRows")
+    else if action = "subtitleSize" then
+        return Lang("settings", "rowSubtitleSize")
+    else if action = "subtitleStyle" then
+        return Lang("settings", "rowSubtitleStyle")
+    else if action = "subtitleColor" then
+        return Lang("settings", "rowSubtitleColor")
     else if action = "server" then
         return Lang("settings", "rowServer")
     else if action = "audioPassthrough" then
@@ -324,6 +342,12 @@ function RowValue(action as string) as string
         return LanguageValue()
     else if action = "homeRows" then
         return Lang("settings", "valueHomeRows")
+    else if action = "subtitleSize" then
+        return SubtitleSizeValue()
+    else if action = "subtitleStyle" then
+        return SubtitleStyleValue()
+    else if action = "subtitleColor" then
+        return SubtitleColorValue()
     else if action = "server" then
         return ServerValue()
     else if action = "audioPassthrough" then
@@ -514,6 +538,28 @@ function DirectPlayValue() as string
     return Lang("common", "off")
 end function
 
+' Subtitle appearance rows. The stored values are short tokens ("medium",
+' "box", "yellow"); the row shows the localized word for each.
+function SubtitleSizeValue() as string
+    if m.stores = invalid then return ""
+    size = m.stores.settings.callFunc("SettingsGetSubtitleSize")
+    if size = "small" then return Lang("settings", "valueSubtitleSmall")
+    if size = "large" then return Lang("settings", "valueSubtitleLarge")
+    return Lang("settings", "valueSubtitleMedium")
+end function
+
+function SubtitleStyleValue() as string
+    if m.stores = invalid then return ""
+    if m.stores.settings.callFunc("SettingsGetSubtitleStyle") = "box" then return Lang("settings", "valueSubtitleBox")
+    return Lang("settings", "valueSubtitleDefault")
+end function
+
+function SubtitleColorValue() as string
+    if m.stores = invalid then return ""
+    if m.stores.settings.callFunc("SettingsGetSubtitleColor") = "yellow" then return Lang("settings", "valueSubtitleYellow")
+    return Lang("settings", "valueSubtitleWhite")
+end function
+
 ' The codecs an option would offer, or the state of the probe that answers it.
 function AudioCodecsValue(codecs as object) as string
     if codecs = invalid then return Lang("common", "on")
@@ -547,15 +593,81 @@ sub UpdatePanel()
     if action = "" then
         m.infoTitle.text = SectionLabel(section.id)
         m.infoBody.text = ""
+        m.infoBody.visible = true
+        if m.subtitlePreview <> invalid then m.subtitlePreview.visible = false
         m.infoWarn.text = ""
         m.infoWarn.visible = false
         return
     end if
     m.infoTitle.text = RowLabel(action)
+
+    ' The subtitle rows show what the setting looks like instead of a
+    ' paragraph explaining it: the preview is the setting, painted.
+    if action = "subtitleSize" or action = "subtitleStyle" or action = "subtitleColor" then
+        m.infoBody.text = ""
+        m.infoBody.visible = false
+        if m.subtitlePreview <> invalid then m.subtitlePreview.visible = true
+        RenderSubtitlePreview()
+        m.infoWarn.text = ""
+        m.infoWarn.visible = false
+        return
+    end if
+    if m.subtitlePreview <> invalid then m.subtitlePreview.visible = false
+    m.infoBody.visible = true
     m.infoBody.text = PanelBody(action)
     warning = PanelWarning(action)
     m.infoWarn.text = warning
     m.infoWarn.visible = warning <> ""
+end sub
+
+' Paint the two sample caption lines with the current subtitle settings. Uses
+' the same style builder as the player, so the preview cannot drift from what
+' playback draws.
+sub RenderSubtitlePreview()
+    if m.subtitlePreview = invalid then return
+    size = "medium"
+    styleMode = "default"
+    colorMode = "white"
+    if m.stores <> invalid
+        size = m.stores.settings.callFunc("SettingsGetSubtitleSize")
+        styleMode = m.stores.settings.callFunc("SettingsGetSubtitleStyle")
+        colorMode = m.stores.settings.callFunc("SettingsGetSubtitleColor")
+    end if
+    style = CaptionStyleForSettings(size, styleMode, colorMode)
+    lineHeight = Int(style.fontSize * 1.2)
+    maxWidth = 620
+    if m.subtitlePreviewFont <> invalid then m.subtitlePreviewFont.size = style.fontSize
+    texts = [Lang("settings", "previewSubtitleLine1"), Lang("settings", "previewSubtitleLine2")]
+    for i = 0 to m.subtitlePreviewLines.Count() - 1
+        label = m.subtitlePreviewLines[i]
+        if label = invalid then continue for
+        bg = invalid
+        if i < m.subtitlePreviewBgs.Count() then bg = m.subtitlePreviewBgs[i]
+        label.text = texts[i]
+        label.height = lineHeight
+        label.width = 0
+        width = 0
+        try
+            rect = label.boundingRect()
+            if rect <> invalid and rect.width <> invalid then width = Int(rect.width)
+        catch e
+            width = 0
+        end try
+        if width <= 0 then width = Len(texts[i]) * style.fontSize * 0.52
+        if width > maxWidth then width = maxWidth
+        x = Int((maxWidth - width) / 2)
+        y = i * lineHeight
+        label.width = width
+        label.translation = [x, y]
+        label.color = style.textColor
+        if bg <> invalid
+            bg.translation = [x, y]
+            bg.width = width
+            bg.height = lineHeight
+            bg.color = style.backgroundColor
+            bg.opacity = style.backgroundOpacity
+        end if
+    end for
 end sub
 
 ' The action of the focused row, or "" when the focus is not on a row of the
@@ -596,6 +708,12 @@ function PanelBody(action as string) as string
         return Lang("settings", "panelLanguage")
     else if action = "homeRows" then
         return Lang("settings", "panelHomeRows")
+    else if action = "subtitleSize" then
+        return Lang("settings", "panelSubtitleSize")
+    else if action = "subtitleStyle" then
+        return Lang("settings", "panelSubtitleStyle")
+    else if action = "subtitleColor" then
+        return Lang("settings", "panelSubtitleColor")
     else if action = "testServer" then
         return Lang("settings", "panelTestServer")
     else if action = "account" then
@@ -702,6 +820,48 @@ sub ToggleDirectPlay()
         nextMode = "on"
     end if
     if m.stores.settings.callFunc("SettingsSetDirectPlayMode", nextMode)
+        ReportSaveFault()
+        RefreshValues()
+        UpdatePanel()
+    end if
+end sub
+
+' Cycle caption size Small -> Medium -> Large. Medium is the tuned default, so
+' the cycle starts at Small and reaches it in one press from Large.
+sub CycleSubtitleSize()
+    if m.stores = invalid then return
+    current = m.stores.settings.callFunc("SettingsGetSubtitleSize")
+    nextSize = "small"
+    if current = "small"
+        nextSize = "medium"
+    else if current = "medium"
+        nextSize = "large"
+    end if
+    if m.stores.settings.callFunc("SettingsSetSubtitleSize", nextSize)
+        ReportSaveFault()
+        RefreshValues()
+        UpdatePanel()
+    end if
+end sub
+
+' Plain text plate or a black box behind each caption line.
+sub ToggleSubtitleStyle()
+    if m.stores = invalid then return
+    nextStyle = "box"
+    if m.stores.settings.callFunc("SettingsGetSubtitleStyle") = "box" then nextStyle = "default"
+    if m.stores.settings.callFunc("SettingsSetSubtitleStyle", nextStyle)
+        ReportSaveFault()
+        RefreshValues()
+        UpdatePanel()
+    end if
+end sub
+
+' Caption text tint: white or yellow.
+sub ToggleSubtitleColor()
+    if m.stores = invalid then return
+    nextColor = "yellow"
+    if m.stores.settings.callFunc("SettingsGetSubtitleColor") = "yellow" then nextColor = "white"
+    if m.stores.settings.callFunc("SettingsSetSubtitleColor", nextColor)
         ReportSaveFault()
         RefreshValues()
         UpdatePanel()
@@ -975,6 +1135,12 @@ sub ActivateRow(index as integer)
         if SignedIn() then SignOut() else SignIn()
     else if action = "homeRows"
         OpenHomeRows()
+    else if action = "subtitleSize"
+        CycleSubtitleSize()
+    else if action = "subtitleStyle"
+        ToggleSubtitleStyle()
+    else if action = "subtitleColor"
+        ToggleSubtitleColor()
     else if action = "server"
         EditServer()
     else if action = "language"

@@ -27,6 +27,9 @@ class SettingsStore
     audioPassthrough as boolean
     audioTransmux as boolean
     directPlayMode as string
+    subtitleSize as string
+    subtitleStyle as string
+    subtitleColor as string
     hiddenHomeCatalogs as object
     saveRefused as boolean
 
@@ -37,6 +40,9 @@ class SettingsStore
         m.audioPassthrough = false
         m.audioTransmux = false
         m.directPlayMode = "off"
+        m.subtitleSize = "medium"
+        m.subtitleStyle = "default"
+        m.subtitleColor = "white"
         m.hiddenHomeCatalogs = []
         m.saveRefused = false
         m.Load()
@@ -188,6 +194,43 @@ class SettingsStore
         return true
     end function
 
+    ' Custom subtitle appearance. Size scales the caption font, style picks the
+    ' plain look or a black plate behind each line, and color is the text tint.
+    ' Unknown stored values fall back to the defaults on Load, so a future
+    ' version's value cannot paint something this one cannot.
+    function GetSubtitleSize() as string
+        return m.subtitleSize
+    end function
+
+    function SetSubtitleSize(value as string) as boolean
+        if value <> "small" and value <> "medium" and value <> "large" then return false
+        m.subtitleSize = value
+        m.Save()
+        return true
+    end function
+
+    function GetSubtitleStyle() as string
+        return m.subtitleStyle
+    end function
+
+    function SetSubtitleStyle(value as string) as boolean
+        if value <> "default" and value <> "box" then return false
+        m.subtitleStyle = value
+        m.Save()
+        return true
+    end function
+
+    function GetSubtitleColor() as string
+        return m.subtitleColor
+    end function
+
+    function SetSubtitleColor(value as string) as boolean
+        if value <> "white" and value <> "yellow" then return false
+        m.subtitleColor = value
+        m.Save()
+        return true
+    end function
+
     ' The registry keeps strings, so the flags go out as text. The in-memory
     ' values are booleans; this is only the wire.
     function AudioPassthroughText() as string
@@ -226,6 +269,9 @@ class SettingsStore
         if not m.registry.Write("audioPassthrough", m.AudioPassthroughText()) then ok = false
         if not m.registry.Write("audioTransmux", m.AudioTransmuxText()) then ok = false
         if not m.registry.Write("directPlay", m.DirectPlayModeText()) then ok = false
+        if not m.registry.Write("subtitleSize", m.subtitleSize) then ok = false
+        if not m.registry.Write("subtitleStyle", m.subtitleStyle) then ok = false
+        if not m.registry.Write("subtitleColor", m.subtitleColor) then ok = false
 
         hiddenOk = m.SaveHiddenHomeCatalogs()
         if not hiddenOk then ok = false
@@ -351,6 +397,13 @@ class SettingsStore
         else if storedMode = "on" or storedMode = "ask" or storedMode = "off"
             m.directPlayMode = storedMode
         end if
+
+        storedSize = m.registry.Read("subtitleSize")
+        if storedSize = "small" or storedSize = "medium" or storedSize = "large" then m.subtitleSize = storedSize
+        storedStyle = m.registry.Read("subtitleStyle")
+        if storedStyle = "default" or storedStyle = "box" then m.subtitleStyle = storedStyle
+        storedColor = m.registry.Read("subtitleColor")
+        if storedColor = "white" or storedColor = "yellow" then m.subtitleColor = storedColor
 
         m.LoadHiddenHomeCatalogs()
     end sub

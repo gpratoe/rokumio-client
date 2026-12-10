@@ -96,6 +96,30 @@ sub Test_CaptionStyle_SizesOverlayGeometry()
     Harness_Ok(wrapped.Count() > 1, "long single lines wrap before they reach the renderer")
 end sub
 
+sub Test_CaptionStyle_FollowsSettings()
+    Harness_Suite("CaptionStyle follows the subtitle settings")
+    medium = CaptionStyleForSettings("medium", "default", "white")
+    Harness_Equal(medium.fontSize, 48, "medium keeps the tuned 48px size")
+    Harness_Equal(medium.backgroundOpacity, 0.0, "the default style has no plate")
+    Harness_Equal(medium.textColor, "0xFFFFFFFF", "white text")
+
+    small = CaptionStyleForSettings("small", "default", "white")
+    large = CaptionStyleForSettings("large", "default", "white")
+    Harness_Ok(small.fontSize < medium.fontSize, "small is smaller than medium")
+    Harness_Ok(large.fontSize > medium.fontSize, "large is larger than medium")
+
+    boxed = CaptionStyleForSettings("medium", "box", "yellow")
+    Harness_Equal(boxed.backgroundOpacity, 1.0, "black box turns the plate on")
+    Harness_Equal(boxed.textColor, "0xFFFF00FF", "yellow tints the text")
+    Harness_Equal(boxed.backgroundColor, "0x000000FF", "the plate is black")
+    Harness_Equal(boxed.fontUri, CaptionStyleDefaults().fontUri, "the font still comes from the single default")
+
+    unknown = CaptionStyleForSettings("huge", "fancy", "green")
+    Harness_Equal(unknown.fontSize, 48, "an unknown size falls back to medium")
+    Harness_Equal(unknown.backgroundOpacity, 0.0, "an unknown style falls back to plain text")
+    Harness_Equal(unknown.textColor, "0xFFFFFFFF", "an unknown color falls back to white")
+end sub
+
 sub Test_SubtitleLanguages_NormalizesRegionalCodes()
     Harness_Suite("SubtitleLanguages normalizes OpenSubtitles regional codes")
     brazil = SubtitleLanguageInfo({ lang: "pob", langName: "Portuguese" })

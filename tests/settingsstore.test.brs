@@ -327,3 +327,52 @@ sub Test_Settings_SetHomeCatalogVisibleReportsRefusedWrite()
     Harness_Ok(settings.SaveFailed(), "refused write reported for hide")
     Harness_Ok(SettingsStore(registry).IsHomeCatalogVisible(address, "series", "top"), "new hidden catalog not persisted")
 end sub
+
+sub Test_Settings_SubtitleAppearance()
+    Harness_Suite("SettingsStore subtitle appearance")
+    registry = MockRegistry()
+    settings = SettingsStore(registry)
+
+    Harness_Equal(settings.GetSubtitleSize(), "medium", "size defaults to medium")
+    Harness_Equal(settings.GetSubtitleStyle(), "default", "style defaults to plain text")
+    Harness_Equal(settings.GetSubtitleColor(), "white", "color defaults to white")
+
+    Harness_Ok(settings.SetSubtitleSize("large"), "large is accepted")
+    Harness_Ok(settings.SetSubtitleStyle("box"), "black box is accepted")
+    Harness_Ok(settings.SetSubtitleColor("yellow"), "yellow is accepted")
+
+    reopened = SettingsStore(registry)
+    Harness_Equal(reopened.GetSubtitleSize(), "large", "size persisted")
+    Harness_Equal(reopened.GetSubtitleStyle(), "box", "style persisted")
+    Harness_Equal(reopened.GetSubtitleColor(), "yellow", "color persisted")
+
+    Harness_Ok(not settings.SetSubtitleSize("huge"), "an unknown size is rejected")
+    Harness_Ok(not settings.SetSubtitleStyle("fancy"), "an unknown style is rejected")
+    Harness_Ok(not settings.SetSubtitleColor("green"), "an unknown color is rejected")
+    Harness_Equal(settings.GetSubtitleSize(), "large", "rejected size leaves the value alone")
+    Harness_Equal(settings.GetSubtitleStyle(), "box", "rejected style leaves the value alone")
+    Harness_Equal(settings.GetSubtitleColor(), "yellow", "rejected color leaves the value alone")
+end sub
+
+sub Test_Settings_SubtitleAppearanceIgnoresUnknownStoredValues()
+    Harness_Suite("SettingsStore subtitle appearance ignores unknown stored values")
+    registry = MockRegistry()
+    registry.values["subtitleSize"] = "gigantic"
+    registry.values["subtitleStyle"] = "outline"
+    registry.values["subtitleColor"] = "green"
+    settings = SettingsStore(registry)
+
+    Harness_Equal(settings.GetSubtitleSize(), "medium", "unknown size falls back to medium")
+    Harness_Equal(settings.GetSubtitleStyle(), "default", "unknown style falls back to default")
+    Harness_Equal(settings.GetSubtitleColor(), "white", "unknown color falls back to white")
+end sub
+
+sub Test_Settings_SetSubtitleAppearanceReportsRefusedWrite()
+    Harness_Suite("SettingsStore reports a refused subtitle appearance write")
+    registry = MockRegistry()
+    registry.failWrites = true
+    settings = SettingsStore(registry)
+
+    settings.SetSubtitleSize("small")
+    Harness_Ok(settings.SaveFailed(), "a refused size write is reported")
+end sub
