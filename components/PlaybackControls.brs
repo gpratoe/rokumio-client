@@ -221,6 +221,7 @@ end sub
 sub FinishResumeAutoHide()
     m.resumeAutoHidePending = false
     m.autoHideFading = false
+    ' Auto-hide drops any uncommitted seek; HideControls resets the preview.
     HideControls()
     m.top.request = "controlsTimeout"
 end sub
@@ -520,9 +521,10 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         else if key = "OK"
             if m.top.videoPlaying
                 if m.seekPending
+                    ' Finish the seek and keep playing.
                     m.top.seekRequest = m.displayPosition
                     m.seekPending = false
-                    m.top.request = "commitSeekAndPause"
+                    m.top.request = "commitSeek"
                 else
                     m.top.request = "pause"
                 end if
