@@ -3047,8 +3047,22 @@ function OnKeyEvent(key as string, press as boolean) as boolean
     end if
 
     if m.subtitlePickerOpen
-        ' The picker component owns keys while open. This is a safety net in case
-        ' focus routing delivers an event here.
+        ' Play/pause bubbles up from the picker so playback can be toggled
+        ' without closing the picker.
+        if key = "play" or key = "pause"
+            if m.video <> invalid
+                if m.video.state = "playing"
+                    m.video.control = "pause"
+                    ShowPlaybackFeedback(false)
+                else
+                    m.video.control = "resume"
+                    ShowPlaybackFeedback(true)
+                end if
+            end if
+            return true
+        end if
+        ' The picker component owns the rest of the keys while open. This is a
+        ' safety net in case focus routing delivers an event here.
         if key = "back" or key = "options" then CloseSubtitlePicker()
         return true
     end if

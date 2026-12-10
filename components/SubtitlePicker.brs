@@ -1598,6 +1598,10 @@ end sub
 function OnKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if not m.isOpen then return false
+    if key = "play" or key = "pause"
+        ' Let the player toggle playback; the picker stays open.
+        return false
+    end if
 
     if key = "back" or key = "options"
         ClosePicker(true)
