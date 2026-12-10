@@ -57,6 +57,7 @@ sub init()
     if m.seekRepeatTimer <> invalid then m.seekRepeatTimer.ObserveField("fire", "onSeekRepeatFire")
     if m.trickPlayTimer <> invalid then m.trickPlayTimer.ObserveField("fire", "onTrickPlayTimerFire")
     if m.resumeAutoHideTimer <> invalid then m.resumeAutoHideTimer.ObserveField("fire", "onResumeAutoHideTimerFire")
+    m.top.ObserveField("videoPlaying", "onVideoPlayingChanged")
     if m.controlsFadeOut <> invalid then m.controlsFadeOut.ObserveField("state", "onControlsFadeOutStateChanged")
     if m.logo <> invalid then m.logo.ObserveField("loadStatus", "onLogoLoadStatus")
     ApplyLayout()
@@ -137,6 +138,7 @@ sub ShowActions(actionIndex = 0 as integer)
     m.top.active = true
     Render()
     m.top.SetFocus(true)
+    RestartAutoHideIfPlaying()
 end sub
 
 sub ShowProgress()
@@ -150,6 +152,7 @@ sub ShowProgress()
     m.top.active = true
     Render()
     m.top.SetFocus(true)
+    RestartAutoHideIfPlaying()
 end sub
 
 sub HideControls()
@@ -182,8 +185,24 @@ sub CancelResumeAutoHide()
     if m.visuals <> invalid then m.visuals.opacity = 1.0
 end sub
 
+sub RestartAutoHideIfPlaying()
+    if m.top.videoPlaying then StartResumeAutoHide()
+end sub
+
+sub onVideoPlayingChanged()
+    if m.top.videoPlaying
+        if m.top.active then RestartAutoHideIfPlaying()
+    else
+        CancelResumeAutoHide()
+    end if
+end sub
+
 sub onResumeAutoHideTimerFire()
     if not m.resumeAutoHidePending or m.top.active <> true or m.visuals = invalid then return
+    if not m.top.videoPlaying
+        CancelResumeAutoHide()
+        return
+    end if
     m.autoHideFading = true
     if m.controlsFadeOutInterpolator <> invalid then m.controlsFadeOutInterpolator.keyValue = [m.visuals.opacity, 0.0]
     if m.controlsFadeOut <> invalid
@@ -456,15 +475,18 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         if key = "left"
             m.actionIndex = PlaybackControlsNextAction(m.actionIndex, -1, m.layout.actions.count)
             Render()
+            RestartAutoHideIfPlaying()
             return true
         else if key = "right"
             m.actionIndex = PlaybackControlsNextAction(m.actionIndex, 1, m.layout.actions.count)
             Render()
+            RestartAutoHideIfPlaying()
             return true
         else if key = "down"
             m.mode = PlaybackControlsModeAfterKey(m.mode, key)
             if not m.seekPending then m.displayPosition = m.top.position
             Render()
+            RestartAutoHideIfPlaying()
             return true
         else if key = "up"
             HideControls()
@@ -480,17 +502,20 @@ function OnKeyEvent(key as string, press as boolean) as boolean
             ClearTrickPlay()
             SeekBy(-1)
             StartSeekRepeat(-1)
+            RestartAutoHideIfPlaying()
             return true
         else if key = "right"
             ClearTrickPlay()
             SeekBy(1)
             StartSeekRepeat(1)
+            RestartAutoHideIfPlaying()
             return true
         else if key = "up"
             StopSeekRepeat()
             CancelTrickPlayPreview()
             m.mode = PlaybackControlsModeAfterKey(m.mode, key)
             Render()
+            RestartAutoHideIfPlaying()
             return true
         else if key = "OK"
             if m.top.videoPlaying
@@ -529,6 +554,7 @@ end sub
 sub onSeekRepeatFire()
     if m.mode <> "progress" or m.seekRepeatDelta = 0 then return
     SeekBy(m.seekRepeatDelta)
+    RestartAutoHideIfPlaying()
 end sub
 
 sub BeginTrickPlay(direction as integer)
