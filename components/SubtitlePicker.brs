@@ -27,10 +27,6 @@ sub init()
     m.trackFocusLineBottom = m.top.FindNode("subtitleTrackFocusLineBottom")
     m.languageLoopSeparator = m.top.FindNode("subtitleLanguageLoopSeparator")
     m.languageLoopRule = m.top.FindNode("subtitleLanguageLoopRule")
-    m.languageFadeTop = m.top.FindNode("subtitleLanguageFadeTop")
-    m.languageFadeBottom = m.top.FindNode("subtitleLanguageFadeBottom")
-    m.audioFadeTop = m.top.FindNode("audioFadeTop")
-    m.audioFadeBottom = m.top.FindNode("audioFadeBottom")
     m.audioLoopSeparator = m.top.FindNode("audioLoopSeparator")
     m.audioLoopRule = m.top.FindNode("audioLoopRule")
     m.embeddedSection = m.top.FindNode("subtitleEmbeddedSection")
@@ -80,11 +76,6 @@ sub init()
     if m.trackFocusLineTop <> invalid then m.trackFocusLineTop.color = t.textWhite
     if m.trackFocusLineBottom <> invalid then m.trackFocusLineBottom.color = t.textWhite
     if m.languageLoopRule <> invalid then m.languageLoopRule.color = t.playerTextMuted
-    panelDim = "0x000000DC"
-    if m.languageFadeTop <> invalid then m.languageFadeTop.blendColor = panelDim
-    if m.languageFadeBottom <> invalid then m.languageFadeBottom.blendColor = panelDim
-    if m.audioFadeTop <> invalid then m.audioFadeTop.blendColor = panelDim
-    if m.audioFadeBottom <> invalid then m.audioFadeBottom.blendColor = panelDim
     if m.audioLoopRule <> invalid then m.audioLoopRule.color = t.playerTextMuted
 
     ' Roku OS 16+ can shader-round rectangles. Keep only a slight softening on
@@ -248,23 +239,6 @@ sub ApplyPickerLayout()
         m.languageLoopRule.opacity = loopLayout.opacity
     end if
 
-    fadeRows = layout.language.edgeFadeRows
-    fadeHeight = layout.language.rowHeight + (fadeRows - 1) * layout.language.pitch
-    ApplyPickerNodeLayout(m.languageFadeTop, {
-        x: layout.panel.x
-        y: layout.language.y
-        width: layout.panel.width
-        height: fadeHeight
-    })
-    ApplyPickerNodeLayout(m.languageFadeBottom, {
-        x: layout.panel.x
-        y: SubtitlePickerLanguageRowY(layout.language.slots - fadeRows)
-        width: layout.panel.width
-        height: fadeHeight
-    })
-    if m.languageFadeTop <> invalid then m.languageFadeTop.loadDisplayMode = "scaleToFill"
-    if m.languageFadeBottom <> invalid then m.languageFadeBottom.loadDisplayMode = "scaleToFill"
-
     for i = 0 to m.languageSlots.Count() - 1
         slot = m.languageSlots[i]
         row = layout.language
@@ -332,23 +306,6 @@ sub ApplyPickerLayout()
             slot.text.height = audioLayout.textHeight
         end if
     end for
-
-    audioFadeRows = layout.audio.edgeFadeRows
-    audioFadeHeight = audioLayout.height + (audioFadeRows - 1) * audioLayout.pitch
-    ApplyPickerNodeLayout(m.audioFadeTop, {
-        x: audioLayout.x
-        y: audioLayout.y
-        width: audioLayout.width
-        height: audioFadeHeight
-    })
-    ApplyPickerNodeLayout(m.audioFadeBottom, {
-        x: audioLayout.x
-        y: SubtitlePickerAudioRowY(layout.audio.slots - audioFadeRows)
-        width: audioLayout.width
-        height: audioFadeHeight
-    })
-    if m.audioFadeTop <> invalid then m.audioFadeTop.loadDisplayMode = "scaleToFill"
-    if m.audioFadeBottom <> invalid then m.audioFadeBottom.loadDisplayMode = "scaleToFill"
 
     audioLoop = layout.audio.loopSeparator
     audioLoopY = Int((audioLayout.height - audioLoop.height) / 2)
@@ -830,11 +787,6 @@ sub EnsureLanguageVisible()
     if m.languageFocusSlot >= slots then m.languageFocusSlot = slots - 1
 end sub
 
-function SubtitlePickerRowIsFaded(slotIndex as integer, hasOverflow as boolean, edgeFadeRows as integer, slots as integer) as boolean
-    if not hasOverflow then return false
-    return slotIndex < edgeFadeRows or slotIndex >= slots - edgeFadeRows
-end function
-
 sub MoveTrackListTo(newIndex as integer, delta as integer)
     count = m.trackOptions.Count()
     slots = SUBTITLE_PICKER_TRACK_SLOTS()
@@ -1113,8 +1065,6 @@ sub Render()
     hasLanguageOverflow = (itemCount > SUBTITLE_PICKER_LANGUAGE_SLOTS())
     canScrollUp = (m.languageListOffset > 0)
     canScrollDown = (m.languageListOffset + SUBTITLE_PICKER_LANGUAGE_SLOTS() < itemCount)
-    if m.languageFadeTop <> invalid then m.languageFadeTop.visible = false
-    if m.languageFadeBottom <> invalid then m.languageFadeBottom.visible = false
     loopSeparatorShown = false
     embeddedSectionShown = false
     addonsSectionShown = false
@@ -1271,8 +1221,6 @@ sub Render()
     end for
     hasAudioOverflow = (audioCount > SUBTITLE_PICKER_AUDIO_SLOTS())
     canAudioScrollDown = (m.audioOffset + SUBTITLE_PICKER_AUDIO_SLOTS() < audioCount)
-    if m.audioFadeTop <> invalid then m.audioFadeTop.visible = false
-    if m.audioFadeBottom <> invalid then m.audioFadeBottom.visible = false
     if m.audioLoopSeparator <> invalid then m.audioLoopSeparator.visible = false
     if m.audioEmpty <> invalid
         m.audioEmpty.text = Lang("player", "subtitlePickerAudioUnavailable")
@@ -1348,9 +1296,7 @@ sub Render()
             for each slot in m.languageSlots
                 slot.group.visible = false
             end for
-            if m.languageFadeTop <> invalid then m.languageFadeTop.visible = false
-            if m.languageFadeBottom <> invalid then m.languageFadeBottom.visible = false
-            if m.languageLoopSeparator <> invalid then m.languageLoopSeparator.visible = false
+                            if m.languageLoopSeparator <> invalid then m.languageLoopSeparator.visible = false
             if m.empty <> invalid then m.empty.visible = false
             if m.embeddedSection <> invalid then m.embeddedSection.visible = false
             if m.addonsSection <> invalid then m.addonsSection.visible = false

@@ -43,9 +43,6 @@ function SubtitlePickerLayout() as object
             separatorGap: 12
             separatorRightInset: 0
             loopSeparator: { height: 2, opacity: 0.55 }
-            edgeFadeRows: 3
-            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
-            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
         }
         tracks: {
             slots: 12
@@ -68,9 +65,6 @@ function SubtitlePickerLayout() as object
             separatorGap: 12
             separatorRightInset: 0
             loopSeparator: { height: 2, opacity: 0.55 }
-            edgeFadeRows: 3
-            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
-            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
         }
         sync: {
             x: panelX
@@ -106,9 +100,6 @@ function SubtitlePickerLayout() as object
                 textRightInset: 64
                 textHeight: 34
             }
-            edgeFadeRows: 3
-            edgeFadeTopImage: "pkg:/images/subtitle_language_fade_top.png"
-            edgeFadeBottomImage: "pkg:/images/subtitle_language_fade_bottom.png"
             loopSeparator: { height: 2, opacity: 0.55 }
         }
         effects: { controlRadius: 4 }
