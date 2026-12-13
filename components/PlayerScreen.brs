@@ -66,6 +66,10 @@ sub init()
     m.logoFront = m.top.FindNode("logoFront")
     m.preVideoPulse = m.top.FindNode("preVideoPulse")
     m.subtitlePickerOpen = false
+    ' Defined before InitPlaybackControls: HideControls runs through
+    ' UpdateSubtitleOverlayPosition -> RenderSubtitleAt during init, and an
+    ' unset field is Invalid, which `not` rejects at runtime.
+    m.hasPlayed = false
     t = Theme()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
@@ -105,7 +109,6 @@ sub init()
     m.subtitleTried = 0
     m.subtitleStorePicker = SubtitlesStore(invalid)
     m.subtitleApplyingAuto = false
-    m.audioApplyingAuto = false
 
     ' Custom subtitle renderer state. CaptionStyle.bs supplies the look, the cue
     ' Task supplies one parsed track, and the position observer decides which
@@ -1444,7 +1447,7 @@ sub onSubtitleCueResult()
     m.subtitleCues = result.cues
     m.activeCueIndex = -1
     UpdateCaptionFontForSubtitle()
-    if m.subtitleSession <> invalid and m.subtitleSession.hasPlayed and not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
+    if m.hasPlayed and not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
 end sub
 
 ' The renderer has no clock of its own: video.position is the clock, including
@@ -1512,7 +1515,7 @@ sub onSubtitleTrackChanged()
     if m.video = invalid then return
     if not m.video.HasField("subtitleTrack") then return
     trackName = CurrentSubtitleTrack()
-    if not m.subtitleApplyingAuto and m.playStarted and not m.subtitleSession.subtitleUserSelected
+    if not m.subtitleApplyingAuto and m.playStarted and m.subtitleSession.CanAutoSelectSubtitles()
         currentSource = m.subtitlePickerSelectedSource
         currentName = m.subtitlePickerSelectedTrackName
         if trackName = "" and currentSource = "off"
@@ -1520,7 +1523,7 @@ sub onSubtitleTrackChanged()
         else if trackName <> "" and currentName = trackName
             ' matches current selection; likely programmatic
         else
-            m.subtitleSession.subtitleUserSelected = true
+            m.subtitleSession.MarkSubtitleUserSelected()
         end if
     end if
     if trackName = ""
@@ -1589,7 +1592,7 @@ end function
 sub RenderSubtitleAt(position as dynamic)
     if m.subtitleOverlay = invalid then return
     if m.subtitleSession = invalid then return
-    if not m.subtitleSession.hasPlayed
+    if not m.hasPlayed
         HideCustomSubtitles()
         return
     end if
@@ -2510,7 +2513,7 @@ sub ApplySubtitleSelection(selection as object, auto as boolean)
 end sub
 
 sub ApplyAutoSubtitleSelection()
-    if m.subtitleSession.subtitleUserSelected then return
+    if not m.subtitleSession.CanAutoSelectSubtitles() then return
     m.subtitleApplyingAuto = true
 
     addonTracks = m.subtitleTracks
@@ -2600,7 +2603,7 @@ end sub
 sub onSubtitlePickerPreviewTrack()
     option = m.subtitlePicker.previewTrack
     if option = invalid then return
-    m.subtitleSession.subtitleUserSelected = true
+    m.subtitleSession.MarkSubtitleUserSelected()
     previousSource = m.subtitlePickerSelectedSource
     previousTrackName = m.subtitlePickerSelectedTrackName
     previousIndex = m.subtitleIndex
@@ -2632,7 +2635,6 @@ end sub
 sub onSubtitlePickerCommitAudio()
     option = m.subtitlePicker.commitAudio
     if option = invalid or m.video = invalid or not m.video.HasField("audioTrack") then return
-    m.subtitleSession.audioUserSelected = true
     if option.track <> "" and option.track <> CurrentAudioTrack() then m.video.audioTrack = option.track
     CloseSubtitlePicker()
 end sub
@@ -2649,7 +2651,7 @@ end sub
 
 
 sub DisableSubtitlePickerSelection()
-    m.subtitleSession.subtitleUserSelected = true
+    m.subtitleSession.MarkSubtitleUserSelected()
     m.subtitleIndex = -1
     m.subtitlePickerSelectedSource = "off"
     m.subtitlePickerSelectedTrackName = ""
@@ -2939,7 +2941,6 @@ sub onVideoStateChanged()
     if state = "playing"
         hadPlayed = m.hasPlayed
         m.hasPlayed = true
-        if m.subtitleSession <> invalid then m.subtitleSession.MarkHasPlayed()
         m.status.text = ""
         HideBuffering()
         if not hadPlayed then RenderSubtitleAt(CurrentVideoPosition())

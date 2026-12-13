@@ -53,6 +53,7 @@ async function writeCombinedScript() {
         'tests/subtitlecues.test.brs',
         'source/util/SubtitleSync.bs',
         'tests/subtitlesync.test.brs',
+        'tests/subtitlesession.test.brs',
         'tests/netdiagverdict.test.brs',
         'tests/setuppage.test.brs',
         'tests/watchedcodec.fixtures.brs',

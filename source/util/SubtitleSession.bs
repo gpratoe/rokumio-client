@@ -6,9 +6,6 @@
 
 class SubtitleSession
     subtitleUserSelected as boolean
-    audioUserSelected as boolean
-    audioAutoSelectedTrack as string
-    hasPlayed as boolean
 
     sub new()
         m.ResetForPlay()
@@ -16,34 +13,14 @@ class SubtitleSession
 
     sub ResetForPlay()
         m.subtitleUserSelected = false
-        m.audioUserSelected = false
-        m.audioAutoSelectedTrack = ""
-        m.hasPlayed = false
-    end sub
-
-    sub MarkHasPlayed()
-        m.hasPlayed = true
     end sub
 
     sub MarkSubtitleUserSelected()
         m.subtitleUserSelected = true
     end sub
 
-    sub MarkAudioUserSelected()
-        m.audioUserSelected = true
-    end sub
-
-    sub SetAudioAutoSelectedTrack(track as string)
-        if track = invalid then track = ""
-        m.audioAutoSelectedTrack = track
-    end sub
-
     function CanAutoSelectSubtitles() as boolean
         return m.subtitleUserSelected <> true
-    end function
-
-    function CanAutoSelectAudio() as boolean
-        return m.audioUserSelected <> true
     end function
 
     function PreferredLangKey(preferredLang as dynamic) as string
