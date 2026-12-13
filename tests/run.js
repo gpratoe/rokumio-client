@@ -227,6 +227,14 @@ function checkPlaybackProxyHeadersContract() {
     if (!apply || !/m\.video\.SetHeaders\(requestHeaders\)/.test(apply.split(/^[ \t]*end\s+sub\b/m)[0])) {
         err('PlayerScreen does not apply proxyHeaders through the Video node HTTP agent');
     }
+    const recover = code(player).split(/^[ \t]*sub\s+TryRecover\s*\(/m)[1];
+    if (!recover || !/ApplyPlaybackHeaders\(m\.playbackHeaders\)/.test(recover.split(/^[ \t]*end\s+sub\b/m)[0])) {
+        err('PlayerScreen.TryRecover reopens the stream without reapplying its request headers');
+    }
+    const kick = code(player).split(/^[ \t]*sub\s+onRecoverKick\s*\(/m)[1];
+    if (!kick || !/content\s*=\s*m\.video\.content[\s\S]*?if content = invalid/.test(kick.split(/^[ \t]*end\s+sub\b/m)[0])) {
+        err('PlayerScreen.onRecoverKick dereferences video.content without a guard');
+    }
     if (!/event\.GetResponseHeaders\(\)/.test(code(transport)) || !/responseHeaders\s*:\s*\{\}/.test(code(transport))) {
         err('Transport drops response headers, so format discovery cannot use the server Content-Type');
     }

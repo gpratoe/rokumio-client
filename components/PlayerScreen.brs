@@ -136,6 +136,10 @@ sub init()
     ' before any play can ask for it.
     m.playTimer = m.top.FindNode("playKick")
     m.playArmed = false
+    ' The add-on request headers of the current play. Kept so a stall recovery
+    ' can reapply them: a header-gated stream reopened without them answers
+    ' 401/403 and the recovery turns into a failure.
+    m.playbackHeaders = {}
     ' Set for real the moment a play asks to play, it is the flag that makes the
     ' "never write track arrays onto a playing node" rule enforceable: the drain
     ' only ever applies to a node that has not played yet. Reset per play in
@@ -2783,6 +2787,7 @@ end sub
 sub StartPlayback(url as string, streamFormat = "" as string, requestHeaders = invalid as dynamic)
     m.playArmed = false
     CreateVideo()
+    m.playbackHeaders = requestHeaders
     ApplyPlaybackHeaders(requestHeaders)
     ResetRecovery()
     if m.stallWatch <> invalid
@@ -3572,6 +3577,9 @@ sub TryRecover(reason as string)
     reopened.playStart = resumeAt
 
     m.video.control = "stop"
+    ' The reopen is a new request: reapply this play's headers or a
+    ' header-gated stream comes back unauthorized.
+    ApplyPlaybackHeaders(m.playbackHeaders)
     m.video.content = reopened
     ' Same reason StartPlayback defers play by a tick: content and control in
     ' one tick can race.
@@ -3585,7 +3593,13 @@ end sub
 
 sub onRecoverKick()
     if m.video = invalid then return
-    print "[recover] play from " ; m.video.content.playStart ; " up=" ; UpTime(0)
+    content = m.video.content
+    if content = invalid
+        print "[recover] no content on the node at kick; cannot resume"
+        m.recovering = false
+        return
+    end if
+    print "[recover] play from " ; content.playStart ; " up=" ; UpTime(0)
     m.lastProgressAt = UpTime(0)
     m.lastSeenPos = -1
     m.video.control = "play"
