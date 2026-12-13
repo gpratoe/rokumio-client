@@ -429,8 +429,12 @@ function ImageCacheDownloadToFile(url as string, filePath as string) as object
     transfer.SetUrl(url)
     transfer.EnableEncodings(true)
     transfer.RetainBodyOnError(true)
+    ' Verify the server's certificate against Roku's CA bundle. Roku's own
+    ' client certificate (InitClientCertificates) is deprecated as of Roku OS
+    ' 16 and is not needed here: add-on image servers do not authenticate the
+    ' Roku client. If a Rokumio backend ever needs device attestation, it should
+    ' use the ChannelStore getDeviceAttestationToken command instead.
     transfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
-    transfer.InitClientCertificates()
     started = transfer.AsyncGetToFile(filePath)
     if started <> true
         result.transient = true

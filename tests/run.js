@@ -248,6 +248,24 @@ function checkPlaybackProxyHeadersContract() {
     return ok;
 }
 
+function checkDeprecatedApisContract() {
+    const fs = require('fs');
+    const read = (f) => fs.readFileSync(path.join(projectRoot, f), 'utf8');
+    let ok = true;
+    const err = (m) => { console.error(m); ok = false; };
+
+    // InitClientCertificates() is deprecated as of Roku OS 16 and Static
+    // Analysis blocks publishing with it from April 1, 2027. Our image
+    // downloads do not need Roku's client certificate (add-on servers do not
+    // authenticate the client), so the call must stay gone. If device
+    // attestation is ever needed, it is the ChannelStore getDeviceAttestationToken
+    // command, not this call.
+    if (/InitClientCertificates\s*\(/.test(read('source/util/ImageCacheRuntime.brs'))) {
+        err('ImageCacheRuntime.brs calls the deprecated InitClientCertificates() — remove it (server verification only needs SetCertificatesFile)');
+    }
+    return ok;
+}
+
 function checkScreenRuntimeHazards() {
     const fs = require('fs');
     const dir = path.join(projectRoot, 'components');
@@ -2047,9 +2065,10 @@ function checkNetDiagContract() {
         err('NetDiagTask.brs no longer resolves hostnames through roSocketAddress/IsAddressValid — DNS would only be implied by HTTP failures instead of measured');
     }
 
-    // Device facts decide the radio hypothesis and name the resolver in use.
-    if (!/GetConnectionInfo\(\)/.test(task) || !/GetConnectionType\(\)/.test(task)) {
-        err('NetDiagTask.brs no longer reads GetConnectionType()/GetConnectionInfo() — the Wi-Fi signal and the DNS servers actually in use would be invisible');
+    // Device facts come from non-deprecated APIs. GetConnectionInfo() is
+    // flagged by Static Analysis because its mac field is deprecated.
+    if (!/GetConnectionType\(\)/.test(task) || !/GetIPAddrs\(\)/.test(task) || /GetConnectionInfo\(\)/.test(task)) {
+        err('NetDiagTask.brs must read device addresses via GetIPAddrs()/GetConnectionType() and not the flagged GetConnectionInfo()');
     }
 
     // The concurrency burst is the only section that puts several transfers in
@@ -2106,10 +2125,10 @@ function checkNetDiagContract() {
     }
 
     // The dev line printed all-empty on the first device run because it guessed
-    // key names and values. The raw dump is what makes that impossible to
-    // repeat silently, so it is the thing worth guarding.
-    if (!/FormatJson\(info\)/.test(task)) {
-        err('NetDiagTask.brs no longer dumps GetConnectionInfo() raw — the dev line silently printed all-empty on device once already');
+    // key names and values. It now reads documented methods only, and the
+    // deprecated connection-info dump must not come back.
+    if (/FormatJson\(info\)/.test(task)) {
+        err('NetDiagTask.brs dumps GetConnectionInfo() raw again — that call is flagged for its deprecated MAC field');
     }
 
     // BoxStr stringifies platform values. A bare `"" + value` is a Type Mismatch
@@ -6581,6 +6600,7 @@ async function main() {
     // silently no-op on device. Guard the contract here.
     if (!checkDirectPlayContract()) process.exit(1);
     if (!checkPlaybackProxyHeadersContract()) process.exit(1);
+    if (!checkDeprecatedApisContract()) process.exit(1);
     if (!checkCustomSubtitleRendererContract()) process.exit(1);
     if (!checkDeferredVideoPlayContract() || !checkScreenRuntimeHazards() || !checkScreenContract() || !checkScreensHidden() || !checkTileContract() || !checkPosterStatusContract() || !checkPosterFallbackContract() || !checkNoDuplicateScripts() || !checkStoreHandoffContract() || !checkLibraryCodecContract() || !checkMainSceneContract() || !checkSessionAuthorityContract() || !checkStremioProvisioningContract() || !checkAddonOrderingContract() || !checkAddonSyncTaskContract() || !checkStreamResolveTaskContract() || !checkEngineWarmupContract() || !checkTransportRetryContract() || !checkStaggeredSyncContract() || !checkNetDiagContract() || !checkDeviceCapContract() || !checkCodecPlaybackContract() || !checkHomeCatalogStalenessContract() || !checkTaskTeardownContract() || !checkHomeCatalogResultsAreIncremental() || !checkStopSignalContract() || !checkSubtitleMergeContract() || !checkWatchStatePushContract() || !checkHomeScreenContract() || !checkFilterBarContract() || !checkLibraryScreenContract() || !checkLibraryPutTaskContract() || !checkAddonsWriteTaskContract() || !checkLogoutTaskContract() || !checkSettingsPushContract() || !checkSettingsSectionsContract() || !checkTorrentProfileContract() || !checkCacheSizeContract() || !checkThemeContract() || !checkPosterScalingContract() || !checkPosterLoadSizePolicy() || !checkCompanionQrContract() || !checkSetupServerContract() || !checkDetailsMetaTypeContract() || !checkStreamFormatQueryContract() || !checkChannelCwPolicyContract() || !checkStreamTypeGateContract() || !checkDiscoverSourcesContract() || !checkMultiAddonSearchContract() || !checkStringMethodContract() || !checkMetaFieldCoercionContract() || !checkStringOfContract() || !checkI18nContract() || !checkNoUntranslatedLiterals() || !checkEpisodeSeriesBatchContract() || !checkStoreAddonValueContract() || !checkAddonJsonContract() || !checkSubtitlePlayGateContract() || !checkPreVideoIndicatorContract() || !checkPreVideoWaitLabelContract() || !checkNativeBufferingSuppressionContract() || !checkImageProxyDisabled()) {
         process.exit(1);

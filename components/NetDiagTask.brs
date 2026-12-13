@@ -184,19 +184,12 @@ end sub
 function RunDeviceInfo() as object
     record = {
         type: ""
-        signal: ""
-        txFailed: ""
-        txRetries: ""
-        protocol: ""
-        ssid: ""
         ip: ""
-        gateway: ""
-        dns: ""
         ipv6: ""
+        externalIp: ""
         link: false
         internet: false
         ethernet: false
-        raw: ""
         error: ""
     }
     try
@@ -212,51 +205,43 @@ function RunDeviceInfo() as object
         catch e
         end try
 
-        info = di.GetConnectionInfo()
-        if info <> invalid then
-            ' Dump the whole assocarray once. Guessing key names and case is how
-            ' the first version printed an all-empty dev line even though the
-            ' platform call had clearly succeeded — the raw dump cannot be
-            ' wrong about what the device returned.
-            try
-                record.raw = FormatJson(info)
-            catch e
-                record.raw = "(FormatJson failed)"
-            end try
-
-            if info.DoesExist("signal") then record.signal = BoxStr(info.signal)
-            if info.DoesExist("txFailed") then record.txFailed = BoxStr(info.txFailed)
-            if info.DoesExist("txRetries") then record.txRetries = BoxStr(info.txRetries)
-            if info.DoesExist("protocol") then record.protocol = BoxStr(info.protocol)
-            if info.DoesExist("ssid") then record.ssid = BoxStr(info.ssid)
-            if info.DoesExist("ip") then record.ip = BoxStr(info.ip)
-            if info.DoesExist("gateway") then record.gateway = BoxStr(info.gateway)
-
-            ' DNS server keys are dns.0, dns.1, ... (zero-based), so walk from 0
-            ' until one is missing. The first version started at 1 and reported
-            ' an empty resolver list on a device that plainly had one.
-            servers = []
-            serverIndex = 0
-            while info.DoesExist("dns." + serverIndex.ToStr())
-                servers.Push(BoxStr(info["dns." + serverIndex.ToStr()]))
-                serverIndex = serverIndex + 1
-            end while
-            record.dns = Join(servers, ",")
-
-            if info.DoesExist("ipv6") then
-                v6 = info.ipv6
-                if Type(v6) = "roArray" then record.ipv6 = Join(v6, ",")
-            end if
+        ' GetConnectionInfo() still works, but its mac field is deprecated (it
+        ' now returns zeros) and Static Analysis flags the call. The facts this
+        ' screen actually shows come from other, non-deprecated methods.
+        addresses = invalid
+        try
+            addresses = di.GetIPAddrs()
+        catch e
+            addresses = invalid
+        end try
+        if addresses <> invalid and Type(addresses) = "roAssociativeArray"
+            v4 = []
+            v6 = []
+            keys = addresses.Keys()
+            for i = 0 to keys.Count() - 1
+                address = BoxStr(addresses[keys[i]]).Trim()
+                if address = "" then continue for
+                if address.InStr(":") >= 0
+                    v6.Push(address)
+                else
+                    v4.Push(address)
+                end if
+            end for
+            record.ip = Join(v4, ",")
+            record.ipv6 = Join(v6, ",")
         end if
+        try
+            record.externalIp = BoxStr(di.GetExternalIp())
+        catch e
+        end try
     catch e
         message = e.message
         if message = invalid then message = "unknown"
         record.error = "device info: " + message
     end try
 
-    Say("dev type=" + record.type + " link=" + BoxStr(record.link) + " internet=" + BoxStr(record.internet) + " ethernet=" + BoxStr(record.ethernet) + " signal=" + record.signal + " txFailed=" + record.txFailed + " protocol=" + record.protocol + " ip=" + record.ip + " gateway=" + record.gateway + " dns=[" + record.dns + "] ipv6=[" + record.ipv6 + "]")
+    Say("dev type=" + record.type + " link=" + BoxStr(record.link) + " internet=" + BoxStr(record.internet) + " ethernet=" + BoxStr(record.ethernet) + " ip=" + record.ip + " ipv6=[" + record.ipv6 + "] externalIp=" + record.externalIp)
     if record.error <> "" then Say("dev error=[" + record.error + "]")
-    if record.raw <> "" then Say("dev raw=" + record.raw)
     return record
 end function
 
