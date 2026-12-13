@@ -1865,29 +1865,39 @@ end sub
 
 sub StopTorrentStats()
     if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "stop"
-    if m.torrentStatsTask <> invalid
-        task = m.torrentStatsTask
-        task.UnobserveField("result")
-        if task.state = "run" then task.control = "stop"
-        m.torrentStatsTask = invalid
-    end if
+    ReapTorrentStatsTask()
+end sub
+
+' One teardown for the stats task, used by every path that lets go of it: drop
+' the observer so a late result cannot land, stop a still-running worker, and
+' remove the node from the scene. Clearing the reference FIRST means a result
+' arriving mid-teardown finds no task and returns.
+sub ReapTorrentStatsTask()
+    task = m.torrentStatsTask
+    m.torrentStatsTask = invalid
+    if task = invalid then return
+    AsyncTask_Reap(task, m.top, true)
 end sub
 
 sub RequestTorrentStats()
     if not m.torrentStatsIsTorrent then return
     if m.torrentStatsServerAddress = "" or m.torrentStatsInfoHash = "" then return
+    ' One poll in flight at a time. A finished-but-unreaped task is torn down
+    ' before the next one is created, so nodes cannot accumulate.
     if m.torrentStatsTask <> invalid
         if m.torrentStatsTask.state = "run" then return
-        m.torrentStatsTask.UnobserveField("result")
-        m.torrentStatsTask = invalid
+        ReapTorrentStatsTask()
     end if
-    task = CreateObject("roSGNode", "TorrentStatsTask")
-    task.serverAddress = m.torrentStatsServerAddress
-    task.infoHash = m.torrentStatsInfoHash
-    task.fileIdx = m.torrentStatsFileIdx
-    task.ObserveField("result", "onTorrentStatsResult")
-    m.torrentStatsTask = task
-    task.control = "run"
+    try
+        m.torrentStatsTask = AsyncTask_Launch(m.top, "TorrentStatsTask", "onTorrentStatsResult", {
+            serverAddress: m.torrentStatsServerAddress
+            infoHash: m.torrentStatsInfoHash
+            fileIdx: m.torrentStatsFileIdx
+        }, "playerTorrentStats")
+    catch e
+        print "[torrent-stats] launch failed: " ; e.message
+        m.torrentStatsTask = invalid
+    end try
 end sub
 
 sub onTorrentStatsTimer()
@@ -1911,8 +1921,9 @@ sub onTorrentStatsResult()
     task = m.torrentStatsTask
     if task = invalid then return
     result = task.result
-    task.UnobserveField("result")
-    m.torrentStatsTask = invalid
+    ' The task has delivered what it will: reap it before painting so the
+    ' node (and its worker) never outlives the result.
+    ReapTorrentStatsTask()
     if result = invalid then return
     if result.ok <> true then return
     peersText = "--"

@@ -2578,6 +2578,27 @@ function checkTaskTeardownContract() {
         }
     }
 
+    // Torrent stats poll creates a Task per request. Every path that lets go of
+    // it must unobserve, STOP a still-running worker, and remove the node, or a
+    // long session accumulates orphan task nodes behind a single reference.
+    const player = code(read('components/PlayerScreen.brs'));
+    const statsRequest = body(player, 'RequestTorrentStats');
+    const statsReap = body(player, 'ReapTorrentStatsTask');
+    const statsResult = body(player, 'onTorrentStatsResult');
+    const statsStop = body(player, 'StopTorrentStats');
+    if (!statsRequest || !/AsyncTask_Launch\(m\.top,\s*"TorrentStatsTask"/.test(statsRequest)) {
+        err('PlayerScreen.RequestTorrentStats does not launch its poll through AsyncTask_Launch');
+    }
+    if (!statsReap || !/m\.torrentStatsTask\s*=\s*invalid/.test(statsReap) || !/AsyncTask_Reap\(task,\s*m\.top,\s*true\)/.test(statsReap)) {
+        err('PlayerScreen has no single teardown that clears the stats task reference and reaps the node with STOP');
+    }
+    if (!statsResult || !/ReapTorrentStatsTask\(\)/.test(statsResult)) {
+        err('PlayerScreen.onTorrentStatsResult leaves the finished stats task node behind');
+    }
+    if (!statsStop || !/ReapTorrentStatsTask\(\)/.test(statsStop)) {
+        err('PlayerScreen.StopTorrentStats does not reap the stats task node');
+    }
+
     // StreamsScreen is a static child that survives every pop, so CancelStreamsLoad
     // runs on the way out of an episode whose batch may still be fetching. STOP
     // does not reach an in-flight roUrlTransfer, so those workers keep their
