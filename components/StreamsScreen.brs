@@ -883,6 +883,7 @@ sub PushPlayer(index as integer, playMode as string)
             poster: m.params.poster
             posterShape: m.params.posterShape
             logo: m.params.logo
+            episodeName: m.params.episodeName
         }
     }
 end sub

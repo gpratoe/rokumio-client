@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="PlaybackActionButton" extends="Group">
+    <interface>
+        <field id="label" type="string" value="" />
+        <field id="iconUri" type="string" value="" />
+        <field id="focusIconUri" type="string" value="" />
+        <field id="focused" type="boolean" value="false" />
+        <field id="disabled" type="boolean" value="false" />
+        <field id="diameter" type="integer" value="88" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/PlaybackControlsLayout.bs" />
+    <script type="text/brightscript" uri="pkg:/components/PlaybackActionButton.brs" />
+
+    <children>
+        <Poster id="buttonCircle" loadDisplayMode="scaleToFill" />
+        <Poster id="buttonIcon" loadDisplayMode="scaleToFit" />
+        <Label id="buttonLabel" font="font:MediumBoldSystemFont" horizAlign="center" vertAlign="center" wrap="false" visible="false" />
+    </children>
+</component>

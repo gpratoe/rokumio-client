@@ -516,6 +516,21 @@ function SettingsGetServerAddress() as string
     return m.stores.settings.GetServerAddress()
 end function
 
+' settings.GetSubtitleSize
+function SettingsGetSubtitleSize() as string
+    return m.stores.settings.GetSubtitleSize()
+end function
+
+' settings.GetSubtitleStyle
+function SettingsGetSubtitleStyle() as string
+    return m.stores.settings.GetSubtitleStyle()
+end function
+
+' settings.GetSubtitleColor
+function SettingsGetSubtitleColor() as string
+    return m.stores.settings.GetSubtitleColor()
+end function
+
 ' settings.SaveFailed
 function SettingsSaveFailed() as boolean
     return m.stores.settings.SaveFailed()
@@ -549,6 +564,21 @@ end function
 ' settings.SetServerAddress
 function SettingsSetServerAddress(url as string) as boolean
     return m.stores.settings.SetServerAddress(url)
+end function
+
+' settings.SetSubtitleSize
+function SettingsSetSubtitleSize(value as string) as boolean
+    return m.stores.settings.SetSubtitleSize(value)
+end function
+
+' settings.SetSubtitleStyle
+function SettingsSetSubtitleStyle(value as string) as boolean
+    return m.stores.settings.SetSubtitleStyle(value)
+end function
+
+' settings.SetSubtitleColor
+function SettingsSetSubtitleColor(value as string) as boolean
+    return m.stores.settings.SetSubtitleColor(value)
 end function
 
 ' texts.ForLanguage — one language's whole slice of the UI-text table. The

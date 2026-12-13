@@ -154,6 +154,7 @@ sub init()
     ' Created before the binds below and never replaced: a session switch
     ' re-targets the session-aware stores in place through SwitchSession.
     m.storeHost = CreateObject("roSGNode", "StoreHost")
+    m.storeHost.id = "storeHost"
     m.top.AppendChild(m.storeHost)
     m.libraryWriteCoordinator.callFunc("SetStoreHost", m.storeHost)
     m.addonWriteCoordinator.callFunc("SetDependencies", m.storeHost, m.top)

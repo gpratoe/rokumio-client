@@ -15,21 +15,21 @@
 ' field; playback state is surfaced through the status label so a broken stream
 ' is a message, not a black screen.
 '
-' Transport is the platform's: the Video runs with enableUI and enableTrickPlay
-' on, so OK/play-pause show the native pause screen, Left/Right and FF/RW use
-' the native seek/trick-play UI, and "*" opens Roku's Options overlay with its
-' certification-mandated captions dialog. The screen only owns the resolve
-' (pre-video) phase and teardown; Back records the position and pops.
+' Video remains the playback engine. PlaybackControls owns the app's transport
+' surface and key navigation; Video.enableUI is disabled so Roku does not paint
+' a second control bar. Roku's fullscreen closed-caption dialog remains available
+' on * as required by the Video node contract.
 '
 ' Subtitle captions are fetched off-thread (SubtitleLoaderTask) from an add-on
 ' advertising the "subtitles" resource (OpenSubtitles v3 is the built-in, an
-' installed add-on wins) and attached to the video through SubtitleTracks /
-' SubtitleConfig. The per-video caption mode is forced on so a device captions
-' setting cannot keep them hidden, and a track list already in hand when the
-' stream starts rides on the ContentNode (Roku's documented home for
-' SubtitleTracks) before play. The native Options dialog lists Off + every
-' track from SubtitleTracks, so the Roku OS owns track selection from there.
-' Auto-pick is by device locale, else English, else the first track.
+' installed add-on wins). A track list already in hand when the stream starts
+' rides on the ContentNode before play, so the native Options dialog still
+' lists Off + every track. The selected track's cue file is fetched and parsed
+' by SubtitleCueTask and painted by a non-focusable SceneGraph overlay. The
+' per-video caption mode starts Off so the native renderer does not double-paint
+' those cues; turning captions on in Options hides the custom overlay and leaves
+' the platform's exact styling as the fallback. Auto-pick is by device locale,
+' else English, else the first track.
 '
 ' Params: { stream, serverAddress, metaType, metaId, videoId, season, episode,
 '           position, name, poster, logo }.
@@ -54,21 +54,42 @@
 ' request can never land and can never be applied.
 sub init()
     m.video = m.top.FindNode("video")
+    m.playbackControls = m.top.FindNode("playbackControls")
+    m.playbackFeedback = m.top.FindNode("playbackFeedback")
     m.status = m.top.FindNode("playerStatus")
     m.bufferingGroup = m.top.FindNode("bufferingGroup")
+    m.noLogoBufferingGroup = m.top.FindNode("noLogoBufferingGroup")
+    m.noLogoSpinner = m.top.FindNode("noLogoSpinner")
+    m.noLogoSpinnerAnim = m.top.FindNode("noLogoSpinnerAnim")
+    m.noLogoBufferPercent = m.top.FindNode("noLogoBufferPercent")
     m.logoBack = m.top.FindNode("logoBack")
     m.logoFront = m.top.FindNode("logoFront")
     m.preVideoPulse = m.top.FindNode("preVideoPulse")
+    m.subtitlePickerOpen = false
     t = Theme()
     m.top.FindNode("playerBg").color = t.playerBg
     m.status.color = t.textPrimary
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.color = t.textPrimary
+    m.subtitleSession = SubtitleSession()
+
+    InitCustomSubtitles()
+    InitSubtitlePicker()
+    InitTorrentStats()
+    InitPlaybackControls()
 
     ' Observed here rather than in CreateVideo: this screen is a static child
     ' that survives every pop, so CreateVideo runs once per play and observing
     ' there would re-observe the same two fields on each one.
     m.video.ObserveField("state", "onVideoStateChanged")
     m.video.ObserveField("bufferingStatus", "onBufferingStatusChanged")
-
+    m.video.ObserveField("position", "onVideoPositionChanged")
+    if m.video.HasField("duration") then m.video.ObserveField("duration", "onVideoDurationChanged")
+    if m.video.HasField("globalCaptionMode") then m.video.ObserveField("globalCaptionMode", "onCaptionModeChanged")
+    if m.video.HasField("subtitleTrack") then m.video.ObserveField("subtitleTrack", "onSubtitleTrackChanged")
+    if m.video.HasField("availableSubtitleTracks") then m.video.ObserveField("availableSubtitleTracks", "onAvailableSubtitleTracksChanged")
+    if m.video.HasField("availableAudioTracks") then m.video.ObserveField("availableAudioTracks", "onAudioTracksChanged")
+    if m.video.HasField("audioTrack") then m.video.ObserveField("audioTrack", "onAudioTrackChanged")
+    if m.video.HasField("currentAudioTrack") then m.video.ObserveField("currentAudioTrack", "onAudioTrackChanged")
     m.resolveTask = invalid
     m.subtitleTask = invalid
     m.subtitleParams = invalid
@@ -76,11 +97,39 @@ sub init()
     m.subtitleCursor = 0
     m.subtitleTracks = invalid
     m.subtitleIndex = -1
-    m.subtitleNodesApplied = false
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitlePickerTracks = []
     m.subtitleAsked = ""
     m.subtitleReached = 0
     m.subtitleTried = 0
-    m.subtitlePicker = SubtitlesStore(invalid)
+    m.subtitleStorePicker = SubtitlesStore(invalid)
+    m.subtitleApplyingAuto = false
+    m.audioApplyingAuto = false
+
+    ' Custom subtitle renderer state. CaptionStyle.bs supplies the look, the cue
+    ' Task supplies one parsed track, and the position observer decides which
+    ' cue is live. None of it owns focus or intercepts a remote key.
+    m.subtitleCueTask = invalid
+    m.subtitleCueUrl = ""
+    m.subtitleCues = []
+    m.activeCueIndex = -1
+    m.subtitleDelaySeconds = 0.0
+    m.customCaptionActive = false
+    m.nativeCaptionsActive = false
+    m.captionStyle = CaptionStyleDefaults()
+
+    ' Subtitle picker is a child component; PlayerScreen orchestrates Video-side
+    ' effects (enableUI, track selection, cue loading) from picker events.
+    m.subtitlePickerReturnButtonIndex = 1
+    m.subtitlePickerPreviousEnableUi = true
+    m.subtitlePickerUiSuppressed = false
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitlePickerTracks = []
+    m.audioTrackOptions = []
+    m.audioTrackIndex = 0
+    m.audioTrackOffset = 0
 
     ' The tick boundary StartPlayback defers `control = "play"` across. Observed
     ' here rather than in CreateVideo so it is armed exactly once, and armed
@@ -117,10 +166,40 @@ function OnEnter(params as object) as void
     ' pushed with a stream — never re-entered from a settings screen — so the
     ' pull here is the one that matters.
     RefreshTexts()
+    ApplyCaptionSettings()
     if params = invalid or params.stream = invalid then return
     m.playParams = params
     m.saved = false
     m.hasPlayed = false
+    if m.playbackControls <> invalid
+        m.playbackControls.logoUri = ""
+        if params.logo <> invalid and params.logo <> "" then m.playbackControls.logoUri = params.logo
+        episodeLabel = ""
+        if params.metaType <> invalid and params.metaType.ToStr() = "series"
+            season = 0
+            episode = 0
+            if params.season <> invalid then season = Int(params.season)
+            if params.episode <> invalid then episode = Int(params.episode)
+            episodeName = ""
+            if params.episodeName <> invalid then episodeName = params.episodeName.ToStr().Trim()
+            prefix = ""
+            if season > 0 or episode > 0
+                prefix = Fill(Lang("common", "episodeMarker"), { season: season.ToStr(), episode: episode.ToStr() })
+            end if
+            if prefix <> "" and episodeName <> ""
+                episodeLabel = prefix + ": " + episodeName
+            else if prefix <> ""
+                episodeLabel = prefix
+            else
+                episodeLabel = episodeName
+            end if
+        end if
+        m.playbackControls.episodeLabel = episodeLabel
+        m.playbackControls.replayLabel = Lang("player", "playbackReplay")
+        m.playbackControls.subtitlesLabel = Lang("player", "captionsFallback")
+        m.playbackControls.audioLabel = Lang("player", "subtitlePickerAudio")
+        m.playbackControls.callFunc("HideControls")
+    end if
     ' The per-play flags reset at the real per-play boundary. m.playStarted in
     ' particular: LaunchSubtitleFetch refuses a fetch while it stands, so a flag
     ' left over from the previous play silently kills every play after the
@@ -129,6 +208,7 @@ function OnEnter(params as object) as void
     ' to happen HERE and not in StartPlayback: StartSubtitles runs from this
     ' function, before the resolve returns, and would already be refused.
     m.playStarted = false
+    SetupTorrentStats(params)
     ' The status line is cleared here, not left to the first onVideoStateChanged.
     ' "playing" is the only branch that clears it (see below), and a stream that
     ' cannot resolve never reaches it — so without this, a dead source's message
@@ -143,14 +223,16 @@ function OnEnter(params as object) as void
     ' bare screen waits it out. No status label of its own — the pulse IS the
     ' indicator, and it runs from here until the platform's buffering UI takes
     ' over (see StartPreVideoPulse for the lifetime).
-    logo = params.logo
-    if logo = invalid or logo = "" then logo = params.poster
-    if logo <> invalid and logo <> ""
+    logo = ""
+    if params.logo <> invalid then logo = params.logo.ToStr().Trim()
+    if logo <> ""
         m.logoBack.uri = logo
         m.logoFront.uri = logo
         m.bufferingGroup.visible = true
         StartPreVideoPulse()
     else
+        m.logoBack.uri = ""
+        m.logoFront.uri = ""
         m.bufferingGroup.visible = false
     end if
 
@@ -421,9 +503,13 @@ sub StartSubtitles(params as object)
     ' A merge is append-only, so it has to start from nothing. Reusing the
     ' previous play's tracks would mix two videos' captions into one list and
     ' leave m.subtitleIndex pointing into the older half.
+    m.subtitleSession.ResetForPlay()
     m.subtitleTracks = invalid
     m.subtitleIndex = -1
-    m.subtitleNodesApplied = false
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    CancelCustomSubtitles()
 
     m.subtitleParams = { metaType: params.metaType, videoId: params.videoId }
     m.subtitleCandidates = SubtitlesAddresses(m.stores.addons.callFunc("AddonsGetAll"))
@@ -586,12 +672,10 @@ end sub
 ' cursor only ever moves forward, so a registry full of dead providers costs one
 ' request each and still terminates.
 '
-' Refused once playback has started: the result would have nowhere safe to go
-' (a track array written onto a playing node hangs the video), so asking is only
-' wasting the request.
+' Drain may continue after playback starts: onSubtitleResult merges late tracks
+' for the picker but does not write SubtitleTracks onto a playing Video node.
 sub LaunchSubtitleFetch()
     if m.subtitleParams = invalid then return
-    if m.playStarted then return
     if m.subtitleTask <> invalid then return
     if m.subtitleCandidates = invalid then return
     if m.subtitleCursor >= m.subtitleCandidates.Count() then return
@@ -613,7 +697,14 @@ sub LaunchSubtitleFetch()
     ' label, and the platform's buffering UI clears it when playback takes over.
     ' Leaving it standing at the end of a drain is what put a finished counter on
     ' screen for the whole of a torrent resolve.
-    m.status.text = Fill(Lang("player", "loadingSubtitles"), { loaded: m.subtitleCursor.ToStr(), total: m.subtitleCandidates.Count().ToStr() })
+    if not m.playStarted
+        m.status.text = Fill(Lang("player", "loadingSubtitles"), { loaded: m.subtitleCursor.ToStr(), total: m.subtitleCandidates.Count().ToStr() })
+        if not HasLogo()
+            if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = true
+            if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+            if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = ""
+        end if
+    end if
 
     task = AsyncTask_Launch(m.top, "SubtitleLoaderTask", "onSubtitleResult", {
         addonAddress: address
@@ -711,19 +802,17 @@ end sub
 '   wanted: the same caption offered twice is not an error, and dropping the
 '   second copy would make the count depend on provider order.
 sub onSubtitleResult()
-    if m.subtitleTask = invalid then return
     task = m.subtitleTask
-    m.subtitleTask = invalid
+    if task = invalid then return
     result = task.result
 
-    ' An empty result means "not yet", not "nothing to report": `result` is
-    ' alwaysNotify with no value, so it also notifies before this worker wrote
-    ' anything, and that notification is dispatched on the event loop — i.e. while
-    ' the request is still in flight. Reaping here unobserves the field and
-    ' removes the node, and removing a running Task does not kill its worker, so
-    ' the real answer would land on a node nobody is watching. See
-    ' MainScene.onAddonSyncResult for the same defect and the same fix.
-    if result = invalid then return
+    ' alwaysNotify can fire before the worker wrote a real answer. Ignore the
+    ' initial/default notification and keep the task observed. Every real
+    ' SubtitleLoaderTask result includes `ok`, so missing `ok` means "not ready".
+    if result = invalid or Type(result) <> "roAssociativeArray" or not result.DoesExist("ok") then return
+
+    asked = m.subtitleAsked
+    m.subtitleTask = invalid
     AsyncTask_Reap(task, m.top, false)
 
     raw = 0
@@ -749,7 +838,7 @@ sub onSubtitleResult()
     if result.reached = true then m.subtitleReached = m.subtitleReached + 1
 
     if not result.ok or result.subtitles = invalid or result.subtitles.Count() = 0
-        print "[subs] " ; RedactUrl(m.subtitleAsked) ; " gave nothing — kind=" ; kind ; " status=" ; status ; " attempts=" ; attempts ; " reached=" ; reached ; " raw=" ; raw ; " error=[" ; result.error ; "] merged so far: " ; have
+        print "[subs] " ; RedactUrl(asked) ; " gave nothing — kind=" ; kind ; " status=" ; status ; " attempts=" ; attempts ; " reached=" ; reached ; " raw=" ; raw ; " error=[" ; result.error ; "] merged so far: " ; have
 
         ' An empty list from a provider that DID answer is not a fault and gets no
         ' toast: the add-on was asked a well-formed question about this title and
@@ -762,7 +851,7 @@ sub onSubtitleResult()
         ' for one add-on's answer. Say which add-on could not be reached, in terms
         ' the user would recognise — a URL on a toast reads as noise.
         if not result.ok and (kind = "retry" or kind = "server") then
-            name = SubtitleProviderName(m.subtitleAsked)
+            name = SubtitleProviderName(asked)
             if name = "" then
                 Notify(Lang("player", "subtitlesOneUnreachable"), "error")
             else
@@ -803,17 +892,15 @@ sub onSubtitleResult()
         return
     end if
 
-    ' First tracks of this play? Then this is the one provider whose preference
-    ' wins the default pick.
+    ' First tracks of this play? Then this is the first chance to auto-select
+    ' based on Roku system subtitle preference. Embedded tracks are preferred
+    ' over add-ons when both match.
     firstTracks = m.subtitleTracks = invalid or m.subtitleTracks.Count() = 0
     if m.subtitleTracks = invalid then m.subtitleTracks = []
     for each track in result.subtitles
         m.subtitleTracks.Push(track)
     end for
-    ' The built array is a snapshot of the raw list, so it has to be rebuilt
-    ' before the newly appended tracks can reach the content node.
-    m.subtitleNodesApplied = false
-    if firstTracks then m.subtitleIndex = m.subtitlePicker.PickTrack(m.subtitleTracks, DeviceLocale())
+    if firstTracks then ApplyAutoSubtitleSelection()
 
     ' Everyone ranked is still worth asking, even though the list already has
     ' tracks in it.
@@ -832,23 +919,31 @@ sub onSubtitleResult()
         ' a mid-play mutation, and that mutation is what hangs a running video
         ' (buffers forever, or fills and never renders). The next play re-asks
         ' every provider anyway, so nothing is lost permanently.
-        print "[subs] DROPPED " ; raw ; " track(s) from " ; RedactUrl(m.subtitleAsked) ; " — playback had already started, and a track array written mid-play hangs the player"
+        print "[subs] merged " ; raw ; " track(s) from " ; RedactUrl(asked) ; " post-play for picker; not written to content node mid-play"
+        m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+        ConfigurePlaybackControls()
+        RefreshOpenSubtitlePickerData()
     end if
     picked = SelectedSubtitleTrack()
     usable = "none"
     if picked <> "" then usable = "ok"
-    print "[subs] LANDED " ; raw ; " from " ; RedactUrl(m.subtitleAsked) ; " on attempt " ; attempts ; "/3 — merged " ; have ; " + " ; raw ; " = " ; m.subtitleTracks.Count() ; ", picked index " ; m.subtitleIndex ; " (url " ; usable ; ")"
+    print "[subs] LANDED " ; raw ; " from " ; RedactUrl(asked) ; " on attempt " ; attempts ; "/3 — merged " ; have ; " + " ; raw ; " = " ; m.subtitleTracks.Count() ; ", picked index " ; m.subtitleIndex ; " (url " ; usable ; ")"
 
     ' The drain is done (no candidates left) and the tracks are on the content
     ' node: release a play that was holding for exactly this.
     if not MoreSubtitleCandidates() then DrainSettled()
 end sub
 
-sub CancelSubtitles()
+sub CancelSubtitles(cancelCustom = false as boolean)
     m.subtitleCandidates = []
     m.subtitleCursor = 0
     m.subtitleParams = invalid
     m.subtitleAsked = ""
+    ' The play-kick budget also calls this to stop an over-long PROVIDER drain.
+    ' A track that already landed may have a cue fetch in flight, and killing
+    ' that here would play the video with no subtitles at all. Only a real exit
+    ' (or the node reset) tears the custom renderer down.
+    if cancelCustom then CancelCustomSubtitles()
     ' A held kick waiting on this drain must not fire into a play that is ending
     ' (OnExit) — the node is static and would outlive it.
     m.playArmed = false
@@ -865,72 +960,72 @@ end sub
 sub ClearSubtitles()
     m.subtitleTracks = invalid
     m.subtitleIndex = -1
-    m.subtitleNodesApplied = false
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    ' The custom controls mirror the raw list, not the built ContentNode array:
+    ' clear both together so a stale Subtitles action cannot stay enabled after a
+    ' play that ended up with no usable captions.
+    ConfigurePlaybackControls()
 end sub
 
-' Push the current subtitle selection onto the video's content. SubtitleTracks is
-' content metadata on the ContentNode the Video plays. Roku's native player
-' expects each entry as an associative array with TrackName set to the
-' downloadable subtitle URL; tracks ride the node PRE-PLAY, which is the
-' reliable path and the only one this code uses — onSubtitleResult refuses to
-' call this once playback has started, because a track array written onto a node
-' the pump is reading is what hangs the video. Selection is matched from the raw
-' list by URL because BuildSubtitleTracks drops entries without one, so the pick
-' index does not always line up with the built array. Visibility is driven
-' through globalCaptionMode (the per-video switch that overrides the device
-' caption setting); the native Options dialog takes over track selection from
-' there.
+' Apply the current subtitle selection. Add-on tracks are app-managed: we never
+' write them to content.subtitleTracks (Roku would mirror them into
+' availableSubtitleTracks and duplicate the picker). Add-ons render through the
+' custom cue overlay with globalCaptionMode Off. Embedded tracks are stream-native
+' and selected via video.subtitleTrack with globalCaptionMode On.
 sub ApplySubtitleIndex(content as object)
     if content = invalid then content = CurrentContent()
     if content = invalid then return
-
-    if m.subtitleTracks = invalid or m.subtitleTracks.Count() = 0
-        ' Nothing is written to the content node here, and that is the whole
-        ' point. This runs on the node that is about to become m.video.content,
-        ' so an empty subtitleTracks array and an empty subtitleConfig are two
-        ' fields handed to the Video node for it to accept or reject on the very
-        ' tick that decides whether it plays at all — and an empty collection is
-        ' exactly the kind of value a node has cause to refuse. A player with no
-        ' captions needs no fields set; it already starts caption-free. Writing
-        ' nothing is what the rest of this sub argues for, and this path never
-        ' did it.
-        SetCaptionMode("off")
-        return
-    end if
-
-    ' Build the track list BEFORE the content node is touched, and bail out
-    ' entirely when it comes back empty. BuildSubtitleTracks drops every entry
-    ' without a usable URL, so a provider can hand back a non-empty raw list
-    ' that yields nothing playable — and the old order wrote that empty array
-    ' onto the LIVE content node anyway, blanking the caption state of a video
-    ' that was already playing. Writing nothing at all is the correct answer
-    ' when there is no track to select; the player already starts caption-free.
-    tracks = invalid
-    if not m.subtitleNodesApplied then tracks = BuildSubtitleTracks()
-    if tracks <> invalid and tracks.Count() = 0 then
-        m.subtitleNodesApplied = false
-        ClearSubtitles()
-        return
-    end if
-    if tracks <> invalid
-        content.subtitleTracks = tracks
-        m.subtitleNodesApplied = true
-    end if
+    ' Keep custom action availability in step with tracks on both sides of the
+    ' pre-play handoff; no subtitle track arrays are written to content here.
+    ConfigurePlaybackControls()
+    RefreshOpenSubtitlePickerData()
 
     selected = SelectedSubtitleTrack()
-    if selected = ""
-        content.subtitleConfig = {}
+    if selected <> "" and SubtitleRawIndexForTrackName(selected) >= 0
+        if m.subtitlePickerSelectedSource <> "addon" or m.subtitlePickerSelectedTrackName <> selected then m.subtitleDelaySeconds = 0.0
+        m.subtitlePickerSelectedSource = "addon"
+        m.subtitlePickerSelectedTrackName = selected
         SetCaptionMode("off")
+        ClearSubtitleTrack()
+        LoadSubtitleCues(selected)
+        UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
         return
     end if
 
-    content.subtitleConfig = { TrackName: selected }
-    SelectSubtitleTrack(selected)
-    ' Force captions on only now, once a track with a real URL is confirmed
-    ' selected. Turning captions on over a list the platform cannot load is how
-    ' the player ends up in a caption state it cannot leave: the Options dialog
-    ' shows entries, every one fails to render, and there is no path back.
-    SetCaptionMode("on")
+    current = CurrentSubtitleTrack()
+    if m.subtitlePickerSelectedSource = "embedded" and current <> "" and SubtitleRawIndexForTrackName(current) < 0
+        m.subtitleDelaySeconds = 0.0
+        SetCaptionMode("On")
+        LoadSubtitleCues("")
+        HideCustomSubtitles()
+        UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
+        return
+    end if
+
+    if m.subtitleIndex < 0
+        m.subtitlePickerSelectedSource = "off"
+        m.subtitlePickerSelectedTrackName = ""
+        m.subtitleDelaySeconds = 0.0
+        SetCaptionMode("off")
+        ClearSubtitleTrack()
+        LoadSubtitleCues("")
+        UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
+        return
+    end if
+
+    ' Addon index selected but URL not usable - clear safely.
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    SetCaptionMode("off")
+    ClearSubtitleTrack()
+    LoadSubtitleCues("")
+    UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
 end sub
 
 ' The TrackName URL of the picked raw track — the same URL BuildSubtitleTracks
@@ -946,6 +1041,1611 @@ function SelectedSubtitleTrack() as string
     return url
 end function
 
+' ---------------------------------------------------------------------------
+' Custom subtitle renderer.
+'
+' The native player keeps ownership of the stream, the remote, and the Options
+' dialog. This overlay is only a set of non-focusable SceneGraph nodes painted
+' after the Video, driven by Video.position and fed by SubtitleCueTask. Nothing
+' here calls SetFocus or consumes a key, so Up/Down/Left/Right/* still reach the
+' platform. If the user turns native captions on in Options, the mode observer
+' hides this group and the platform's own renderer takes over.
+'
+' CaptionStyle.bs is the single source of truth for the custom overlay look.
+' It currently paints white Liberation Sans Bold with a sharp black shadow and
+' no plate; changing that file restyles every cue. Roku's own renderer is never
+' given a captionStyle override, so the native fallback stays exact.
+sub InitCustomSubtitles()
+    m.subtitleOverlay = m.top.FindNode("subtitleOverlay")
+    m.subtitleContentGroup = m.top.FindNode("subtitleContentGroup")
+    m.captionFont = m.top.FindNode("captionFont")
+    m.subtitleWindow = m.top.FindNode("subtitleWindow")
+    m.subtitleLineGroups = [
+        m.top.FindNode("subtitleLine1Group")
+        m.top.FindNode("subtitleLine2Group")
+        m.top.FindNode("subtitleLine3Group")
+    ]
+    m.subtitleLines = [
+        m.top.FindNode("subtitleLine1")
+        m.top.FindNode("subtitleLine2")
+        m.top.FindNode("subtitleLine3")
+    ]
+    m.subtitleShadows = [
+        m.top.FindNode("subtitleLine1Shadow")
+        m.top.FindNode("subtitleLine2Shadow")
+        m.top.FindNode("subtitleLine3Shadow")
+    ]
+    m.subtitleBackgrounds = [
+        m.top.FindNode("subtitleLine1Bg")
+        m.top.FindNode("subtitleLine2Bg")
+        m.top.FindNode("subtitleLine3Bg")
+    ]
+    m.subtitleCues = []
+    m.subtitleCueUrl = ""
+    m.activeCueIndex = -1
+    m.customCaptionActive = false
+    m.nativeCaptionsActive = false
+    if m.captionStyle = invalid then m.captionStyle = CaptionStyleDefaults()
+    m.captionSubtitleLangKey = ""
+    m.activeCaptionFontUri = CaptionDefaultFontUri()
+    m.paintingSubtitle = false
+
+    ' Hidden Label + Font used only for text measurement. roFontRegistry is a
+    ' MAIN|TASK-only component, so it cannot be created here on the render
+    ' thread; a SceneGraph Label reports its rendered size via boundingRect().
+    m.captionMeasureLabel = CreateObject("roSGNode", "Label")
+    if m.captionMeasureLabel <> invalid
+        m.captionMeasureLabel.width = 0
+        m.captionMeasureLabel.height = 0
+        m.captionMeasureLabel.horizAlign = "left"
+        m.captionMeasureLabel.vertAlign = "top"
+        m.captionMeasureLabel.wrap = false
+        m.captionMeasureLabel.translation = [0, 0]
+    end if
+
+    PreloadCaptionFonts()
+    UpdateCaptionMeasureFont()
+    ApplyCaptionStyle()
+    HideCustomSubtitles()
+end sub
+
+' Rebuild the caption look from the Settings choices (size, plate, color) and
+' repaint. The style object is built in CaptionStyle.bs so the look still has a
+' single source of truth.
+sub ApplyCaptionSettings()
+    size = "medium"
+    styleMode = "default"
+    colorMode = "white"
+    if m.stores <> invalid
+        size = m.stores.settings.callFunc("SettingsGetSubtitleSize")
+        styleMode = m.stores.settings.callFunc("SettingsGetSubtitleStyle")
+        colorMode = m.stores.settings.callFunc("SettingsGetSubtitleColor")
+    end if
+    m.captionStyle = CaptionStyleForSettings(size, styleMode, colorMode)
+    UpdateCaptionMeasureFont()
+    ApplyCaptionStyle()
+end sub
+
+' Keep the hidden Label's Font in step with the visible caption Font, then use
+' boundingRect() for the real line height. CaptionBoxWidth reuses the same Label
+' to measure each cue line. No roFontRegistry: it is not available on RENDER.
+function CurrentSubtitleLangKey() as string
+    ' Add-on selection: use the selected raw track metadata.
+    if m.subtitlePickerSelectedSource = "addon" and m.subtitleIndex >= 0 and m.subtitleTracks <> invalid and m.subtitleIndex < m.subtitleTracks.Count()
+        track = m.subtitleTracks[m.subtitleIndex]
+        if track <> invalid and Type(track) = "roAssociativeArray"
+            if track.DoesExist("lang")
+                langCode = SubtitleTextValue(track.lang)
+                if langCode <> "" then return langCode
+            end if
+        end if
+    end if
+
+    ' Embedded selection: read from Roku availableSubtitleTracks.
+    if m.subtitlePickerSelectedSource = "embedded"
+        current = CurrentSubtitleTrack()
+        if current <> "" and m.video <> invalid and m.video.HasField("availableSubtitleTracks")
+            available = m.video.availableSubtitleTracks
+            if available <> invalid and Type(available) = "roArray"
+                for each track in available
+                    if NativeSubtitleTrackName(track) = current
+                        langCode = NativeSubtitleTrackLanguage(track)
+                        if langCode <> "" then return langCode
+                        exit for
+                    end if
+                end for
+            end if
+        end if
+    end if
+
+    ' Fallback: if we have an active cue text, script detection can handle it.
+    return ""
+end function
+
+sub UpdateCaptionFontForSubtitle()
+    try
+        langKey = CurrentSubtitleLangKey()
+        uri = ResolveCaptionFontUri(langKey)
+        if uri = invalid or uri = "" then uri = CaptionDefaultFontUri()
+        if uri <> m.activeCaptionFontUri
+            ApplyCaptionFont(uri)
+            ApplyCaptionStyle()
+        end if
+    catch e
+    end try
+end sub
+
+sub ApplyCaptionFont(fontUri as string)
+    if fontUri = invalid or fontUri = "" then fontUri = CaptionDefaultFontUri()
+    m.activeCaptionFontUri = fontUri
+
+    useSystem = CaptionFontIsSystem(fontUri)
+    systemRole = "MediumBoldSystemFont"
+    if useSystem then systemRole = CaptionSystemFontNodeRole(fontUri)
+
+    if m.captionFont <> invalid
+        if useSystem
+            m.captionFont.uri = ""
+            if m.captionFont.HasField("role") then m.captionFont.role = systemRole
+        else
+            if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = fontUri
+        end if
+        if m.captionStyle <> invalid and m.captionStyle.fontSize <> invalid then m.captionFont.size = m.captionStyle.fontSize
+    end if
+
+    ' Use shared Font nodes for both bundled and system fallback so size stays
+    ' controlled by CaptionStyle. System fallback uses a Font node role with no uri.
+    if m.subtitleLines <> invalid
+        for each label in m.subtitleLines
+            if label <> invalid then label.font = m.captionFont
+        end for
+    end if
+    if m.subtitleShadows <> invalid
+        for each label in m.subtitleShadows
+            if label <> invalid then label.font = m.captionFont
+        end for
+    end if
+
+    if m.captionMeasureFont = invalid then m.captionMeasureFont = CreateObject("roSGNode", "Font")
+    if m.captionMeasureFont <> invalid
+        if useSystem
+            m.captionMeasureFont.uri = ""
+            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = systemRole
+        else
+            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = ""
+            m.captionMeasureFont.uri = fontUri
+        end if
+        if m.captionStyle <> invalid and m.captionStyle.fontSize <> invalid then m.captionMeasureFont.size = m.captionStyle.fontSize
+    end if
+    if m.captionMeasureLabel <> invalid then m.captionMeasureLabel.font = m.captionMeasureFont
+
+    UpdateCaptionMeasureFont()
+end sub
+
+sub PreloadCaptionFonts()
+    ' Preload bundled caption fonts to avoid first-render glyph/layout snap when
+    ' switching scripts. Hidden labels keep the fonts referenced.
+    m.captionFontPreload = []
+    uris = CaptionBundledFontUris()
+    if uris = invalid then return
+    container = m.subtitleOverlay
+    if container = invalid then container = m.top
+    for each uri in uris
+        if uri = invalid or uri = "" then continue for
+        f = CreateObject("roSGNode", "Font")
+        f.uri = uri
+        f.size = 48
+        lbl = CreateObject("roSGNode", "Label")
+        lbl.visible = false
+        lbl.width = 1
+        lbl.height = 1
+        lbl.text = " "
+        lbl.font = f
+        container.appendChild(lbl)
+        m.captionFontPreload.Push({ font: f, label: lbl })
+    end for
+end sub
+
+sub UpdateCaptionMeasureFont()
+    if m.captionStyle = invalid then return
+    label = m.captionMeasureLabel
+    if label = invalid then return
+
+    if m.captionMeasureFont = invalid then m.captionMeasureFont = CreateObject("roSGNode", "Font")
+    if m.captionMeasureFont <> invalid
+        activeUri = m.activeCaptionFontUri
+        if activeUri = invalid or activeUri = "" then activeUri = m.captionStyle.fontUri
+        useSystem = CaptionFontIsSystem(activeUri)
+        if useSystem
+            m.captionMeasureFont.uri = ""
+            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = "font"
+        else
+            m.captionMeasureFont.uri = activeUri
+            if m.captionMeasureFont.HasField("role") then m.captionMeasureFont.role = ""
+        end if
+        m.captionMeasureFont.size = m.captionStyle.fontSize
+        label.font = m.captionMeasureFont
+    end if
+    m.captionStyle.measureLabel = label
+
+    label.width = 0
+    label.height = 0
+    label.text = "Ag"
+    try
+        rect = label.boundingRect()
+        if rect <> invalid and rect.height <> invalid and rect.height > 0 then m.captionStyle.fontLineHeight = Int(rect.height)
+    catch e
+        ' Keep the ratio fallback; measurement must never break rendering.
+    end try
+    label.text = ""
+end sub
+
+sub ApplyCaptionStyle()
+    style = m.captionStyle
+    if style = invalid then return
+
+    geometry = CaptionGeometry(style)
+    stackHeight = geometry.maxLines * geometry.lineHeight + (geometry.maxLines - 1) * geometry.gap
+
+    ' Style-only: PaintSubtitleCue owns per-line layout (group/label/bg/shadow
+    ' translations, widths, and text). This avoids partial-reset frames.
+    if m.captionFont <> invalid
+        activeUri = m.activeCaptionFontUri
+        if activeUri = invalid or activeUri = "" then activeUri = style.fontUri
+        if activeUri <> invalid and CaptionFontIsSystem(activeUri)
+            m.captionFont.uri = ""
+            if m.captionFont.HasField("role") then m.captionFont.role = CaptionSystemFontNodeRole(activeUri)
+        else if activeUri <> invalid and activeUri <> ""
+            if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = activeUri
+        else if style.fontUri <> invalid
+            if m.captionFont.HasField("role") then m.captionFont.role = ""
+            m.captionFont.uri = style.fontUri
+        end if
+        m.captionFont.size = style.fontSize
+    end if
+    ApplySubtitleContentTranslation(geometry)
+
+    if m.subtitleWindow <> invalid
+        windowY = geometry.bottomY - stackHeight - geometry.gap
+        if SubtitleOverlayTopPositioned() then windowY = geometry.pickerTopY - geometry.gap
+        m.subtitleWindow.translation = [geometry.left, windowY]
+        m.subtitleWindow.width = geometry.maxWidth
+        m.subtitleWindow.height = stackHeight + geometry.gap * 2
+        m.subtitleWindow.color = style.windowColor
+        m.subtitleWindow.opacity = style.windowOpacity
+    end if
+
+    if m.subtitleBackgrounds <> invalid
+        for each background in m.subtitleBackgrounds
+            if background <> invalid
+                background.color = style.backgroundColor
+                background.opacity = style.backgroundOpacity
+                background.height = geometry.lineHeight
+            end if
+        end for
+    end if
+
+    if m.subtitleLines <> invalid
+        for each label in m.subtitleLines
+            if label <> invalid
+                label.color = style.textColor
+                label.opacity = style.textOpacity
+                if label.font <> invalid then label.font.size = style.fontSize
+                label.height = geometry.lineHeight
+            end if
+        end for
+    end if
+
+    if m.subtitleShadows <> invalid
+        for each shadow in m.subtitleShadows
+            if shadow <> invalid
+                shadow.color = style.shadowColor
+                shadow.opacity = style.shadowOpacity
+                if shadow.font <> invalid then shadow.font.size = style.fontSize
+                shadow.height = geometry.lineHeight
+            end if
+        end for
+    end if
+
+    ' Repaint immediately so style/font changes apply without a broken frame.
+    if m.paintingSubtitle <> true
+        m.activeCueIndex = -1
+        if m.subtitleCues <> invalid and m.subtitleCues.Count() > 0 and not NativeCaptionsOn()
+            RenderSubtitleAt(CurrentVideoPosition())
+        end if
+    end if
+end sub
+
+sub ApplySubtitleContentTranslation(geometry = invalid as dynamic)
+    if m.subtitleContentGroup = invalid then return
+    style = m.captionStyle
+    if style = invalid then style = CaptionStyleDefaults()
+    if geometry = invalid then geometry = CaptionGeometry(style)
+    m.subtitleContentGroup.translation = [0, geometry.yOffset]
+end sub
+
+function SubtitleOverlayTopPositioned() as boolean
+    return m.subtitlePickerOpen = true or (m.playbackControls <> invalid and m.playbackControls.active = true)
+end function
+
+sub UpdateSubtitleOverlayPosition()
+    ApplySubtitleContentTranslation()
+    m.activeCueIndex = -1
+    RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+' Fetch the selected track's cue file. The provider drain only returns track
+' metadata, so this is a second, independent load — deliberately after the
+' native track list has been placed on the content node, never in place of it.
+sub LoadSubtitleCues(url as string)
+    if url = "" then
+        CancelCustomSubtitles()
+        return
+    end if
+    ' The same URL can be announced twice: once by ApplySubtitleIndex and again
+    ' by the subtitleTrack observer it triggers. Treat an in-flight fetch as
+    ' already loading instead of cancelling and restarting it; only a finished
+    ' cue set is re-rendered here.
+    if url = m.subtitleCueUrl
+        if m.subtitleCues.Count() > 0
+            RenderSubtitleAt(CurrentVideoPosition())
+            return
+        end if
+        if m.subtitleCueTask <> invalid then return
+    end if
+
+    if m.subtitleCueTask <> invalid
+        stale = m.subtitleCueTask
+        m.subtitleCueTask = invalid
+        AsyncTask_Reap(stale, m.top, true)
+    end if
+
+    m.subtitleCueUrl = url
+    m.subtitleCues = []
+    m.activeCueIndex = -1
+    HideCustomSubtitles()
+
+    task = AsyncTask_Launch(m.top, "SubtitleCueTask", "onSubtitleCueResult", { url: url }, "playerSubtitleCues")
+    m.subtitleCueTask = task
+end sub
+
+sub onSubtitleCueResult()
+    task = m.subtitleCueTask
+    if task = invalid then return
+    result = task.result
+    ' alwaysNotify's initial empty notification is not a result. Keep the task
+    ' assigned and observed; the parsed cues arrive on this same task later.
+    ' Clearing it here would make the real result hit the guard above and the
+    ' overlay would stay hidden for the rest of the play.
+    if result = invalid then return
+
+    m.subtitleCueTask = invalid
+    AsyncTask_Reap(task, m.top, false)
+
+    ' A cancelled load can still land after a newer one was started. Its url
+    ' identifies which play/track it belongs to; only the current one paints.
+    if result.url <> invalid and result.url <> m.subtitleCueUrl then return
+    if result.ok <> true
+        print "[subs] cue load failed for " ; RedactUrl(m.subtitleCueUrl) ; ": " ; result.error
+        HideCustomSubtitles()
+        return
+    end if
+    if result.cues = invalid or result.cues.Count() = 0
+        HideCustomSubtitles()
+        return
+    end if
+
+    m.subtitleCues = result.cues
+    m.activeCueIndex = -1
+    UpdateCaptionFontForSubtitle()
+    if m.subtitleSession <> invalid and m.subtitleSession.hasPlayed and not NativeCaptionsOn() then RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+' The renderer has no clock of its own: video.position is the clock, including
+' seeks, pause, and recovery reopens. notificationInterval is set to 0.25s in
+' CustomizeVideoNode so a cue boundary is hit within a frame or two.
+sub onVideoPositionChanged()
+    RenderSubtitleAt(CurrentVideoPosition())
+    UpdatePlaybackControlsData()
+end sub
+
+sub onVideoDurationChanged()
+    UpdatePlaybackControlsData()
+end sub
+
+sub UpdatePlaybackControlsData()
+    if m.playbackControls = invalid then return
+    if m.video <> invalid
+        position = 0
+        duration = 0
+        if m.video.HasField("position") and m.video.position <> invalid then position = m.video.position
+        if m.video.HasField("duration") and m.video.duration <> invalid then duration = m.video.duration
+        m.playbackControls.position = position
+        m.playbackControls.duration = duration
+        videoState = m.video.state
+        m.playbackControls.videoPlaying = (videoState = "playing")
+        seekAvailable = m.video.HasField("seek") and duration > 0
+        m.playbackControls.seekAvailable = seekAvailable
+    end if
+end sub
+
+function CurrentVideoPosition() as dynamic
+    if m.video = invalid then return 0
+    if not m.video.HasField("position") then return 0
+    position = m.video.position
+    if position = invalid then return 0
+    return position
+end function
+
+' Native captions are the fallback, not a second painter. globalCaptionMode is
+' the per-video switch the Options dialog writes; "On" means the platform has
+' taken over and this overlay must stand down until the mode goes back to Off.
+function NativeCaptionsOn() as boolean
+    if m.video = invalid then return false
+    if not m.video.HasField("globalCaptionMode") then return false
+    mode = m.video.globalCaptionMode
+    if mode = invalid then return false
+    return LCase(mode.ToStr()) = "on"
+end function
+
+sub onCaptionModeChanged()
+    if m.video = invalid then return
+    if NativeCaptionsOn()
+        m.nativeCaptionsActive = true
+        HideCustomSubtitles()
+        return
+    end if
+    m.nativeCaptionsActive = false
+    RenderSubtitleAt(CurrentVideoPosition())
+end sub
+
+' Track selection remains the platform's: the Options dialog writes the chosen
+' TrackName (a URL) to Video.subtitleTrack. Mirror it into the custom renderer
+' so the two stay in step when native captions are off.
+sub onSubtitleTrackChanged()
+    if m.video = invalid then return
+    if not m.video.HasField("subtitleTrack") then return
+    trackName = CurrentSubtitleTrack()
+    if not m.subtitleApplyingAuto and m.playStarted and not m.subtitleSession.subtitleUserSelected
+        currentSource = m.subtitlePickerSelectedSource
+        currentName = m.subtitlePickerSelectedTrackName
+        if trackName = "" and currentSource = "off"
+            ' no-op state change
+        else if trackName <> "" and currentName = trackName
+            ' matches current selection; likely programmatic
+        else
+            m.subtitleSession.subtitleUserSelected = true
+        end if
+    end if
+    if trackName = ""
+        ' Addon subtitles are app-managed with globalCaptionMode Off and no
+        ' video.subtitleTrack; an empty video.subtitleTrack is expected there.
+        if m.subtitlePickerSelectedSource = "addon" and m.subtitlePickerSelectedTrackName <> ""
+            if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+                m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+                m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+                m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
+                m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
+                m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+            end if
+            UpdateCaptionFontForSubtitle()
+            return
+        end if
+        m.subtitleIndex = -1
+        m.subtitlePickerSelectedSource = "off"
+        m.subtitlePickerSelectedTrackName = ""
+        LoadSubtitleCues("")
+        HideCustomSubtitles()
+    else
+        rawIndex = SubtitleRawIndexForTrackName(trackName)
+        m.subtitlePickerSelectedTrackName = trackName
+        if rawIndex >= 0
+            m.subtitleIndex = rawIndex
+            m.subtitlePickerSelectedSource = "addon"
+            LoadSubtitleCues(trackName)
+            if NativeCaptionsOn() then HideCustomSubtitles()
+        else
+            m.subtitleIndex = -1
+            m.subtitlePickerSelectedSource = "embedded"
+            LoadSubtitleCues("")
+            HideCustomSubtitles()
+        end if
+    end if
+    if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+        m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+        m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+        m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
+        m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
+        m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+    end if
+    UpdateCaptionFontForSubtitle()
+end sub
+
+function SubtitleRawIndexForTrackName(trackName as string) as integer
+    if trackName = "" or m.subtitleTracks = invalid then return -1
+    for i = 0 to m.subtitleTracks.Count() - 1
+        if RawSubtitleUrl(m.subtitleTracks[i]) = trackName then return i
+    end for
+    return -1
+end function
+
+function CurrentSubtitleTrack() as string
+    if m.subtitlePickerSelectedSource = "addon" and m.subtitlePickerSelectedTrackName <> invalid and m.subtitlePickerSelectedTrackName <> ""
+        return m.subtitlePickerSelectedTrackName
+    end if
+    if m.video = invalid then return ""
+    if not m.video.HasField("subtitleTrack") then return ""
+    track = m.video.subtitleTrack
+    if track = invalid then return ""
+    return track.ToStr()
+end function
+
+sub RenderSubtitleAt(position as dynamic)
+    if m.subtitleOverlay = invalid then return
+    if m.subtitleSession = invalid then return
+    if not m.subtitleSession.hasPlayed
+        HideCustomSubtitles()
+        return
+    end if
+    if NativeCaptionsOn()
+        HideCustomSubtitles()
+        return
+    end if
+    if m.subtitleCues = invalid or m.subtitleCues.Count() = 0
+        HideCustomSubtitles()
+        return
+    end if
+
+    index = CueIndexAt(position)
+    if index < 0
+        HideCustomSubtitles()
+        return
+    end if
+    if index = m.activeCueIndex and m.customCaptionActive then return
+
+    m.activeCueIndex = index
+    PaintSubtitleCue(m.subtitleCues[index])
+end sub
+
+function CueIndexAt(position as dynamic) as integer
+    adjustedPosition = SubtitleDelayAdjustedPosition(position, m.subtitleDelaySeconds)
+    if adjustedPosition = invalid then return -1
+    if m.subtitleCues = invalid then return -1
+    count = m.subtitleCues.Count()
+    for i = 0 to count - 1
+        cue = m.subtitleCues[i]
+        if cue <> invalid and cue.start <> invalid and cue.finish <> invalid
+            if adjustedPosition >= cue.start and adjustedPosition < cue.finish then return i
+        end if
+    end for
+    return -1
+end function
+
+sub PaintSubtitleCue(cue as object)
+    m.paintingSubtitle = true
+    try
+        if cue = invalid
+            m.paintingSubtitle = false
+            return
+        end if
+        cueText = ""
+        if cue.text <> invalid then cueText = cue.text.ToStr()
+        lines = SubtitleRenderLines(cueText)
+        if lines.Count() = 0
+            HideCustomSubtitles()
+            m.paintingSubtitle = false
+            return
+        end if
+
+    style = m.captionStyle
+    geometry = CaptionGeometry(style)
+    shadowsEnabled = false
+    shadowOffsetX = 0
+    shadowOffsetY = 0
+    if style <> invalid
+        if style.shadowOffsetX <> invalid then shadowOffsetX = style.shadowOffsetX
+        if style.shadowOffsetY <> invalid then shadowOffsetY = style.shadowOffsetY
+        if shadowOffsetX <> 0 or shadowOffsetY <> 0 then shadowsEnabled = true
+    end if
+
+    lineCount = lines.Count()
+    if lineCount > geometry.maxLines then lineCount = geometry.maxLines
+
+    for i = 1 to geometry.maxLines
+        group = invalid
+        label = invalid
+        shadow = invalid
+        background = invalid
+        if m.subtitleLineGroups <> invalid and i <= m.subtitleLineGroups.Count() then group = m.subtitleLineGroups[i - 1]
+        if m.subtitleLines <> invalid and i <= m.subtitleLines.Count() then label = m.subtitleLines[i - 1]
+        if m.subtitleShadows <> invalid and i <= m.subtitleShadows.Count() then shadow = m.subtitleShadows[i - 1]
+        if m.subtitleBackgrounds <> invalid and i <= m.subtitleBackgrounds.Count() then background = m.subtitleBackgrounds[i - 1]
+
+        if i <= lineCount
+            text = lines[i - 1]
+            boxWidth = CaptionBoxWidth(text, style)
+            boxX = Int((geometry.maxWidth - boxWidth) / 2)
+            ' Rows are anchored to the bottom and stack upwards with no gap,
+            ' like the native renderer: adjacent background plates touch.
+            if SubtitleOverlayTopPositioned()
+                rowY = geometry.pickerTopY + (i - 1) * (geometry.lineHeight + geometry.gap)
+            else
+                rowY = geometry.bottomY - (lineCount - i + 1) * geometry.lineHeight - (lineCount - i) * geometry.gap
+            end if
+            if group <> invalid then group.translation = [geometry.left, rowY]
+
+            ' Label, shadow and background share one box and one translation.
+            ' That is what keeps the dark rectangle centred behind the text at
+            ' any cue length, instead of starting at the group's left edge.
+            if label <> invalid
+                label.text = text
+                label.width = boxWidth
+                label.height = geometry.lineHeight
+                label.translation = [boxX, 0]
+                label.visible = true
+            end if
+            if background <> invalid
+                background.width = boxWidth
+                background.height = geometry.lineHeight
+                background.translation = [boxX, 0]
+                background.visible = true
+            end if
+            if shadow <> invalid
+                shadow.text = text
+                shadow.width = boxWidth
+                shadow.height = geometry.lineHeight
+                shadow.translation = [boxX + shadowOffsetX, shadowOffsetY]
+                shadow.visible = shadowsEnabled
+            end if
+        else
+            if label <> invalid
+                label.text = ""
+                label.visible = false
+            end if
+            if shadow <> invalid
+                shadow.text = ""
+                shadow.visible = false
+            end if
+            if background <> invalid then background.visible = false
+        end if
+    end for
+
+        m.subtitleOverlay.visible = true
+        m.customCaptionActive = true
+    catch e
+    end try
+    m.paintingSubtitle = false
+end sub
+
+function SubtitleRenderLines(text as dynamic) as object
+    lines = []
+    if text = invalid then return lines
+    parts = StringOf(text).Split(chr(10))
+    limit = 3
+    if m.captionStyle <> invalid and m.captionStyle.maxLines <> invalid then limit = m.captionStyle.maxLines
+    if limit > 3 then limit = 3
+    if limit < 1 then limit = 1
+
+    rawLines = []
+    for each part in parts
+        clean = part.Trim()
+        if clean <> "" then rawLines.Push(clean)
+    end for
+
+    maxChars = CaptionMaxChars(m.captionStyle)
+    for each raw in rawLines
+        wrapped = CaptionWrapLine(raw, maxChars)
+        for each piece in wrapped
+            lines.Push(piece)
+        end for
+    end for
+
+    if lines.Count() > limit
+        compact = []
+        for i = 0 to limit - 2
+            compact.Push(lines[i])
+        end for
+        tail = ""
+        for i = limit - 1 to lines.Count() - 1
+            if tail <> "" then tail = tail + " "
+            tail = tail + lines[i]
+        end for
+        compact.Push(tail)
+        lines = compact
+    end if
+    return lines
+end function
+
+function SubtitleBackgroundWidth(text as string) as integer
+    return CaptionBoxWidth(text, m.captionStyle)
+end function
+
+sub HideCustomSubtitles()
+    m.activeCueIndex = -1
+    m.customCaptionActive = false
+    if m.subtitleOverlay <> invalid then m.subtitleOverlay.visible = false
+end sub
+
+' Teardown shared by OnExit and ResetVideoNode. STOP reaches the Task before
+' the node is removed, so a blocked cue fetch cannot wake up on the next play.
+sub CancelCustomSubtitles()
+    if m.subtitleCueTask <> invalid
+        task = m.subtitleCueTask
+        m.subtitleCueTask = invalid
+        AsyncTask_Reap(task, m.top, true)
+    end if
+    m.subtitleCueUrl = ""
+    m.subtitleCues = []
+    m.nativeCaptionsActive = false
+    HideCustomSubtitles()
+end sub
+
+' ---------------------------------------------------------------------------
+' In-player subtitle picker.
+'
+' PlaybackControls emits the entry action and this screen supplies the Video
+' track data and applies preview/commit effects. The picker stays a separate
+' focused component and temporarily replaces the controls surface.
+' ---------------------------------------------------------------------------
+
+function SUBTITLE_PICKER_SLOTS() as integer
+    return 8
+end function
+
+sub InitSubtitlePicker()
+    m.subtitlePicker = m.top.FindNode("subtitlePicker")
+    if m.subtitlePicker = invalid then return
+    m.subtitlePicker.ObserveField("closeRequested", "onSubtitlePickerCloseRequested")
+    m.subtitlePicker.ObserveField("previewTrack", "onSubtitlePickerPreviewTrack")
+    m.subtitlePicker.ObserveField("commitTrack", "onSubtitlePickerCommitTrack")
+    m.subtitlePicker.ObserveField("commitAudio", "onSubtitlePickerCommitAudio")
+    m.subtitlePicker.ObserveField("disableSubtitles", "onSubtitlePickerDisableSubtitles")
+    m.subtitlePicker.ObserveField("delayChanged", "onSubtitlePickerDelayChanged")
+end sub
+
+sub InitTorrentStats()
+    m.torrentStatsLabel = m.top.FindNode("torrentStatsLabel")
+    m.torrentStatsTimer = m.top.FindNode("torrentStatsTimer")
+    m.torrentStatsTask = invalid
+    m.torrentStatsIsTorrent = false
+    m.torrentStatsServerAddress = ""
+    m.torrentStatsInfoHash = ""
+    m.torrentStatsFileIdx = -1
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.color = Theme().textSecondary
+        m.torrentStatsLabel.visible = false
+    end if
+    if m.torrentStatsTimer <> invalid
+        m.torrentStatsTimer.ObserveField("fire", "onTorrentStatsTimer")
+    end if
+end sub
+
+sub SetupTorrentStats(params as object)
+    StopTorrentStats()
+    m.torrentStatsIsTorrent = false
+    m.torrentStatsServerAddress = ""
+    m.torrentStatsInfoHash = ""
+    m.torrentStatsFileIdx = -1
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.text = ""
+        m.torrentStatsLabel.visible = false
+    end if
+    if params = invalid then return
+    stream = params.stream
+    serverAddress = ""
+    if params.serverAddress <> invalid then serverAddress = params.serverAddress.ToStr().Trim()
+    if stream = invalid or Type(stream) <> "roAssociativeArray" then return
+    infoHash = ""
+    if stream.DoesExist("infoHash") and stream.infoHash <> invalid then infoHash = stream.infoHash.ToStr().Trim()
+    if infoHash = "" or serverAddress = "" then return
+    fileIdx = -1
+    if stream.DoesExist("fileIdx") and stream.fileIdx <> invalid
+        try
+            fileIdx = Int(stream.fileIdx)
+        catch e
+            fileIdx = -1
+        end try
+    end if
+    if fileIdx < 0 then fileIdx = -1
+
+    m.torrentStatsIsTorrent = true
+    m.torrentStatsServerAddress = serverAddress
+    m.torrentStatsInfoHash = infoHash
+    m.torrentStatsFileIdx = fileIdx
+    UpdateTorrentStatsVisibility()
+    RequestTorrentStats()
+    if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "start"
+end sub
+
+sub StopTorrentStats()
+    if m.torrentStatsTimer <> invalid then m.torrentStatsTimer.control = "stop"
+    if m.torrentStatsTask <> invalid
+        task = m.torrentStatsTask
+        task.UnobserveField("result")
+        if task.state = "run" then task.control = "stop"
+        m.torrentStatsTask = invalid
+    end if
+end sub
+
+sub RequestTorrentStats()
+    if not m.torrentStatsIsTorrent then return
+    if m.torrentStatsServerAddress = "" or m.torrentStatsInfoHash = "" then return
+    if m.torrentStatsTask <> invalid
+        if m.torrentStatsTask.state = "run" then return
+        m.torrentStatsTask.UnobserveField("result")
+        m.torrentStatsTask = invalid
+    end if
+    task = CreateObject("roSGNode", "TorrentStatsTask")
+    task.serverAddress = m.torrentStatsServerAddress
+    task.infoHash = m.torrentStatsInfoHash
+    task.fileIdx = m.torrentStatsFileIdx
+    task.ObserveField("result", "onTorrentStatsResult")
+    m.torrentStatsTask = task
+    task.control = "run"
+end sub
+
+sub onTorrentStatsTimer()
+    UpdateTorrentStatsVisibility()
+    if TorrentStatsShouldShow() then RequestTorrentStats()
+end sub
+
+function TorrentStatsShouldShow() as boolean
+    if m.torrentStatsIsTorrent <> true then return false
+    if m.playbackControls <> invalid and m.playbackControls.active = true then return true
+    if m.hasPlayed <> true then return true
+    return false
+end function
+
+sub UpdateTorrentStatsVisibility()
+    if m.torrentStatsLabel = invalid then return
+    m.torrentStatsLabel.visible = TorrentStatsShouldShow() and m.torrentStatsLabel.text <> ""
+end sub
+
+sub onTorrentStatsResult()
+    task = m.torrentStatsTask
+    if task = invalid then return
+    result = task.result
+    task.UnobserveField("result")
+    m.torrentStatsTask = invalid
+    if result = invalid then return
+    if result.ok <> true then return
+    peersText = "--"
+    speedText = "--"
+    if result.peers <> invalid then peersText = Fill(Lang("player", "torrentPeers"), { count: result.peers.ToStr().Trim() })
+    if result.downloadSpeed <> invalid then speedText = FormatTorrentSpeed(result.downloadSpeed)
+    progressText = ""
+    if result.streamProgress <> invalid
+        progress = 0.0
+        try
+            progress = Val(result.streamProgress.ToStr())
+        catch e
+            progress = 0.0
+        end try
+        if progress < 0 then progress = 0.0
+        if progress > 1 then progress = 1.0
+        progressText = Int(progress * 100 + 0.5).ToStr() + "%"
+    end if
+    if m.torrentStatsLabel <> invalid
+        labelText = peersText + "  •  " + speedText
+        if progressText <> "" then labelText = labelText + "  •  " + progressText
+        m.torrentStatsLabel.text = labelText
+    end if
+    UpdateTorrentStatsVisibility()
+end sub
+
+function FormatTorrentSpeed(bytesPerSecond as dynamic) as string
+    bps = 0.0
+    try
+        bps = Val(bytesPerSecond.ToStr())
+    catch e
+        bps = 0.0
+    end try
+    if bps < 0 then bps = 0.0
+    kb = 1024.0
+    mb = kb * 1024.0
+    if bps >= mb
+        value = Int((bps / mb) * 10 + 0.5) / 10.0
+        return value.ToStr() + " MB/s"
+    else if bps >= kb
+        value = Int((bps / kb) * 10 + 0.5) / 10.0
+        return value.ToStr() + " KB/s"
+    end if
+    return Int(bps).ToStr() + " B/s"
+end function
+
+sub InitPlaybackControls()
+    m.playbackControls = m.top.FindNode("playbackControls")
+    if m.playbackControls = invalid then return
+    m.playbackControls.ObserveField("request", "onPlaybackControlsRequest")
+    m.playbackControls.ObserveField("active", "onPlaybackControlsActiveChanged")
+    m.playbackControls.callFunc("HideControls")
+end sub
+
+sub onPlaybackControlsActiveChanged()
+    if m.playbackControls = invalid then return
+    UpdateTorrentStatsVisibility()
+    if TorrentStatsShouldShow() then RequestTorrentStats()
+    UpdateSubtitleOverlayPosition()
+end sub
+
+' The action-row visuals are app-owned. Keep Roku's custom native action row
+' empty as a guard against duplicate controls if a firmware still paints it.
+sub ConfigurePlaybackControls()
+    if m.video = invalid then return
+    if m.video.HasField("playbackActionButtons") then m.video.playbackActionButtons = []
+    if m.playbackControls = invalid then return
+    m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+    subtitleLanguages = RebuildSubtitleLanguageGroups()
+    subtitlesAvailable = subtitleLanguages.embedded.Count() > 0 or subtitleLanguages.addon.Count() > 0
+    audio = BuildAudioTrackOptions()
+    audioAvailable = audio.Count() > 1
+    m.playbackControls.subtitlesAvailable = subtitlesAvailable
+    m.playbackControls.audioAvailable = audioAvailable
+    UpdatePlaybackControlsData()
+end sub
+
+sub onPlaybackControlsRequest()
+    if m.playbackControls = invalid then return
+    request = m.playbackControls.request
+    if request = "replay"
+        seekApplied = SeekVideoTo(0)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        m.top.SetFocus(true)
+    else if request = "commitSeek"
+        seekApplied = SeekVideoTo(m.playbackControls.seekRequest)
+        m.top.SetFocus(true)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+    else if request = "pause"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing"
+                m.video.control = "pause"
+                ShowPlaybackFeedback(false)
+            end if
+        end if
+    else if request = "commitSeekAndPause"
+        SeekVideoTo(m.playbackControls.seekRequest)
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing"
+                m.video.control = "pause"
+                ShowPlaybackFeedback(false)
+            end if
+        end if
+    else if request = "resumeWithControls"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        m.playbackControls.callFunc("StartResumeAutoHide")
+    else if request = "playWithControls"
+        seekApplied = SeekVideoTo(m.playbackControls.seekRequest)
+        if seekApplied and m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        m.playbackControls.callFunc("StartResumeAutoHide")
+    else if request = "trickPlay"
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "playing" then m.video.control = "pause"
+        end if
+    else if request = "dismiss"
+        if m.top <> invalid then m.top.SetFocus(true)
+    else if request = "controlsTimeout"
+        if m.top <> invalid then m.top.SetFocus(true)
+    else if request = "subtitles"
+        OpenSubtitlePicker(1)
+    else if request = "audio"
+        OpenSubtitlePicker(2)
+    else if request = "video"
+        if m.top <> invalid then m.top.SetFocus(true)
+        if m.video <> invalid
+            videoState = m.video.state
+            if videoState = "paused"
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+    end if
+end sub
+
+sub ShowPlaybackFeedback(isPlaying as boolean)
+    if m.playbackFeedback <> invalid then m.playbackFeedback.callFunc("Show", isPlaying)
+end sub
+
+function SubtitleDelayAdjustable() as boolean
+    return m.subtitlePickerSelectedSource = "addon" and m.subtitleIndex >= 0
+end function
+
+sub ResetSubtitleDelay()
+    if m.subtitleDelaySeconds = 0.0 then return
+    m.subtitleDelaySeconds = 0.0
+    SyncSubtitlePickerDelay()
+    if SubtitleDelayAdjustable() or m.subtitleCues.Count() > 0
+        m.activeCueIndex = -1
+        RenderSubtitleAt(CurrentVideoPosition())
+    end if
+end sub
+
+sub SetSubtitleDelay(delaySeconds as dynamic, showFeedback = false as boolean)
+    clamped = SubtitleDelayClamp(delaySeconds)
+    if clamped = m.subtitleDelaySeconds
+        if showFeedback then ShowSubtitleDelayFeedback()
+        return
+    end if
+    m.subtitleDelaySeconds = clamped
+    SyncSubtitlePickerDelay()
+    m.activeCueIndex = -1
+    RenderSubtitleAt(CurrentVideoPosition())
+    if showFeedback then ShowSubtitleDelayFeedback()
+end sub
+
+sub AdjustSubtitleDelay(direction as integer)
+    if not SubtitleDelayAdjustable() then return
+    SetSubtitleDelay(SubtitleDelayStep(m.subtitleDelaySeconds, direction), true)
+end sub
+
+sub ShowSubtitleDelayFeedback()
+    if m.playbackFeedback = invalid then return
+    m.playbackFeedback.callFunc("ShowText", SubtitleDelayFormat(m.subtitleDelaySeconds))
+end sub
+
+sub SyncSubtitlePickerDelay()
+    if m.subtitlePicker = invalid then return
+    if m.subtitlePicker.HasField("subtitleDelaySeconds") then m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    if m.subtitlePicker.HasField("subtitleDelayEnabled") then m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
+end sub
+
+function SeekVideoTo(position as dynamic) as boolean
+    if m.video = invalid or not m.video.HasField("seek") then return false
+    if position = invalid then return false
+    target = Int(position)
+    if target < 0 then target = 0
+    duration = m.video.duration
+    if duration <> invalid and duration > 0 and target > duration then target = Int(duration)
+    try
+        videoState = m.video.state
+        if m.video.HasField("autoplayAfterSeek") then m.video.autoplayAfterSeek = (videoState <> "paused")
+        m.video.seek = target
+        return true
+    catch e
+        print "[player-controls] Video seek failed: " ; e.message
+        return false
+    end try
+end function
+
+sub RefreshOpenSubtitlePickerData()
+    if not m.subtitlePickerOpen or m.subtitlePicker = invalid then return
+    m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+    m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
+    m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
+    m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+    m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
+    if m.video <> invalid and m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
+        m.subtitlePicker.audioTracks = m.video.availableAudioTracks
+    else
+        m.subtitlePicker.audioTracks = []
+    end if
+    m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
+end sub
+
+sub onAudioTracksChanged()
+    m.audioTrackOptions = BuildAudioTrackOptions()
+    ConfigurePlaybackControls()
+    if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+        if m.video <> invalid and m.video.HasField("availableAudioTracks")
+            m.subtitlePicker.audioTracks = m.video.availableAudioTracks
+        end if
+        m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
+    end if
+end sub
+
+sub onAudioTrackChanged()
+    if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+        m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
+    end if
+end sub
+
+sub onAvailableSubtitleTracksChanged()
+    m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+    ConfigurePlaybackControls()
+    ApplyAutoSubtitleSelection()
+    if m.subtitlePickerOpen and m.subtitlePicker <> invalid
+        m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+    end if
+end sub
+
+function RawSubtitleUrl(track as object) as string
+    if track = invalid then return ""
+    if track.DoesExist("url") then
+        url = SubtitleTextValue(track.url)
+        if url <> "" then return url
+    end if
+    if track.DoesExist("downloadUrl") then return SubtitleTextValue(track.downloadUrl)
+    return ""
+end function
+
+function NativeSubtitleTrackName(track as object) as string
+    if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+    return SubtitleTextValue(track.LookupCI("TrackName"))
+end function
+
+function NativeSubtitleTrackLanguage(track as object) as string
+    if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+    return SubtitleTextValue(track.LookupCI("language"))
+end function
+
+function NativeSubtitleTrackDescription(track as object) as string
+    if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+    return SubtitleTextValue(track.LookupCI("Description"))
+end function
+
+function IsAddonSubtitleTrackName(trackName as string) as boolean
+    if trackName = "" or m.subtitleTracks = invalid then return false
+    needle = LCase(SubtitleTextValue(trackName).Trim())
+    if needle = "" then return false
+    for each track in m.subtitleTracks
+        url = LCase(RawSubtitleUrl(track).Trim())
+        if url <> "" and url = needle then return true
+        if track <> invalid and Type(track) = "roAssociativeArray"
+            downloadUrl = ""
+            if track.DoesExist("downloadUrl") then downloadUrl = LCase(SubtitleTextValue(track.downloadUrl).Trim())
+            if downloadUrl <> "" and downloadUrl = needle then return true
+        end if
+    end for
+    return false
+end function
+
+' Roku exposes the stream's embedded tracks through availableSubtitleTracks;
+' our add-on URLs are also mirrored there after pre-play setup. Exclude those
+' URL matches from the embedded section, then append all add-on candidates.
+function BuildSubtitlePickerTracks() as object
+    addonUrls = {}
+    addons = []
+    if m.subtitleTracks <> invalid
+        for i = 0 to m.subtitleTracks.Count() - 1
+            track = m.subtitleTracks[i]
+            trackName = RawSubtitleUrl(track)
+            if trackName <> ""
+                addonUrls[LCase(trackName.Trim())] = true
+                langCode = ""
+                langName = ""
+                label = ""
+                if track <> invalid and Type(track) = "roAssociativeArray"
+                    if track.DoesExist("lang") then langCode = SubtitleTextValue(track.lang)
+                    if track.DoesExist("langName") then langName = SubtitleTextValue(track.langName)
+                    if track.DoesExist("label") then label = SubtitleTextValue(track.label)
+                    if track.DoesExist("downloadUrl")
+                        dl = LCase(SubtitleTextValue(track.downloadUrl).Trim())
+                        if dl <> "" then addonUrls[dl] = true
+                    end if
+                end if
+                addons.Push({
+                    source: "addon"
+                    trackName: trackName
+                    lang: langCode
+                    langName: langName
+                    label: label
+                    rawIndex: i
+                })
+            end if
+        end for
+    end if
+
+    embedded = []
+    if m.video <> invalid and m.video.HasField("availableSubtitleTracks")
+        available = m.video.availableSubtitleTracks
+        if available <> invalid and Type(available) = "roArray"
+            for each track in available
+                trackName = NativeSubtitleTrackName(track)
+                if trackName <> ""
+                    normalized = LCase(trackName.Trim())
+                    if addonUrls.DoesExist(normalized) then continue for
+                    if IsAddonSubtitleTrackName(trackName) then continue for
+                    embedded.Push({
+                        source: "embedded"
+                        trackName: trackName
+                        lang: NativeSubtitleTrackLanguage(track)
+                        langName: NativeSubtitleTrackDescription(track)
+                        label: NativeSubtitleTrackDescription(track)
+                        rawIndex: -1
+                    })
+                end if
+            end for
+        end if
+    end if
+
+    result = []
+    for each track in embedded
+        result.Push(track)
+    end for
+    for each track in addons
+        result.Push(track)
+    end for
+    return result
+end function
+
+function SubtitleLanguageUsesArabicFont(key as string) as boolean
+    return key = "ara" or key = "fas" or key = "urd" or key = "pus" or key = "kur" or key = "snd" or key = "uig"
+end function
+
+function SubtitlePickerTrackIsSelected(option as object) as boolean
+    if option = invalid then return false
+    if option.trackName = m.subtitlePickerSelectedTrackName then return true
+    current = CurrentSubtitleTrack()
+    if current <> "" and option.trackName = current then return true
+    if current = "" and option.source = "addon" and option.rawIndex = m.subtitleIndex then return true
+    return false
+end function
+
+function AudioTrackIdentifier(track as object) as string
+    if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+    return SubtitleTextValue(track.LookupCI("Track"))
+end function
+
+function CurrentAudioTrack() as string
+    if m.video = invalid then return ""
+    ' currentAudioTrack is what is actually playing (including Roku auto-selection).
+    ' audioTrack is only the user-selected track and may be empty when auto-selected.
+    if m.video.HasField("currentAudioTrack")
+        track = m.video.currentAudioTrack
+        if track <> invalid and track.ToStr() <> "" then return track.ToStr()
+    end if
+    if m.video.HasField("audioTrack")
+        track = m.video.audioTrack
+        if track <> invalid then return track.ToStr()
+    end if
+    return ""
+end function
+
+function AudioTrackDisplayLabel(track as object) as string
+    language = AudioTrackLanguageCode(track)
+    if language = "" then return Lang("player", "subtitlePickerUnknownLanguage")
+    info = SubtitleLanguageInfo({ lang: language })
+    if info.label <> invalid and info.label <> "" then return info.label
+    return Lang("player", "subtitlePickerUnknownLanguage")
+end function
+
+function AudioTrackLanguageCode(track as object) as string
+    if track = invalid or Type(track) <> "roAssociativeArray" then return ""
+    return SubtitleTextValue(track.LookupCI("language"))
+end function
+
+function BuildAudioTrackOptions() as object
+    options = []
+    if m.video = invalid or not m.video.HasField("availableAudioTracks") then return options
+    tracks = m.video.availableAudioTracks
+    if tracks = invalid or Type(tracks) <> "roArray" then return options
+    for i = 0 to tracks.Count() - 1
+        track = tracks[i]
+        identifier = AudioTrackIdentifier(track)
+        if identifier <> ""
+            langCode = AudioTrackLanguageCode(track)
+            langInfo = SubtitleLanguageInfo({ lang: langCode })
+            useArabicFont = SubtitleLanguageUsesArabicFont(langInfo.key)
+            options.Push({ track: identifier, label: AudioTrackDisplayLabel(track), languageKey: langInfo.key, arabicFont: useArabicFont })
+        end if
+    end for
+    return options
+end function
+
+' Separate language lists for embedded and add-on tracks. Each list collapses
+' region variants into one base language, while Off remains its own left option.
+function RebuildSubtitleLanguageGroups() as object
+    embedded = []
+    addons = []
+    embeddedByKey = {}
+    addonByKey = {}
+    if m.subtitlePickerTracks = invalid then return { embedded: embedded, addon: addons }
+
+    for i = 0 to m.subtitlePickerTracks.Count() - 1
+        track = m.subtitlePickerTracks[i]
+        if track <> invalid and track.trackName <> ""
+            info = SubtitleLanguageGroupInfo({ lang: track.lang, langName: track.langName })
+            key = info.key
+            if key = "" then key = "unknown"
+            groups = addons
+            byKey = addonByKey
+            if track.source = "embedded"
+                groups = embedded
+                byKey = embeddedByKey
+            end if
+            group = invalid
+            if byKey.DoesExist(key) then group = byKey[key]
+            if group = invalid
+                group = { key: key, label: info.label, indexes: [] }
+                byKey[key] = group
+                groups.Push(group)
+            end if
+            group.indexes.Push(i)
+        end if
+    end for
+    return { embedded: embedded, addon: addons }
+end function
+
+
+function PreferredSubtitleLangKey(preferredLang as dynamic) as string
+    if preferredLang = invalid then return ""
+    value = SubtitleTextValue(preferredLang)
+    if value = "" then return ""
+    info = SubtitleLanguageGroupInfo({ lang: value })
+    if info = invalid or not info.DoesExist("key") then return ""
+    key = LCase(SubtitleTextValue(info.key))
+    if key = "" or key = "unknown" then return ""
+    return key
+end function
+
+function FindPreferredEmbeddedSubtitleTrack(preferredKey as string) as string
+    if preferredKey = "" then return ""
+    if m.video = invalid or not m.video.HasField("availableSubtitleTracks") then return ""
+    available = m.video.availableSubtitleTracks
+    if available = invalid or Type(available) <> "roArray" then return ""
+    for each track in available
+        trackName = NativeSubtitleTrackName(track)
+        if trackName = "" then continue for
+        if IsAddonSubtitleTrackName(trackName) then continue for
+        langCode = NativeSubtitleTrackLanguage(track)
+        trackKey = PreferredSubtitleLangKey(langCode)
+        if trackKey = "" and track <> invalid and Type(track) = "roAssociativeArray"
+            ' Fallback to description/language label when language code is missing.
+            trackKey = PreferredSubtitleLangKey(NativeSubtitleTrackDescription(track))
+        end if
+        if trackKey = preferredKey then return trackName
+    end for
+    return ""
+end function
+
+function FindPreferredAddonSubtitleIndex(preferredKey as string) as integer
+    if preferredKey = "" then return -1
+    if m.subtitleTracks = invalid or Type(m.subtitleTracks) <> "roArray" then return -1
+    for i = 0 to m.subtitleTracks.Count() - 1
+        track = m.subtitleTracks[i]
+        trackKey = ""
+        if track <> invalid and Type(track) = "roAssociativeArray"
+            trackKey = PreferredSubtitleLangKey(track.LookupCI("lang"))
+            if trackKey = "" then trackKey = PreferredSubtitleLangKey(track.LookupCI("langName"))
+        end if
+        if trackKey = preferredKey then return i
+    end for
+    return -1
+end function
+
+sub ApplySubtitleSelection(selection as object, auto as boolean)
+    if selection = invalid then selection = { source: "off", trackName: "", addonIndex: -1 }
+    source = "off"
+    if selection.DoesExist("source") and selection.source <> invalid then source = LCase(selection.source.ToStr())
+    trackName = ""
+    if selection.DoesExist("trackName") and selection.trackName <> invalid then trackName = selection.trackName.ToStr()
+    addonIndex = -1
+    if selection.DoesExist("addonIndex") and selection.addonIndex <> invalid then addonIndex = Int(selection.addonIndex)
+
+    if source = "embedded" and trackName <> ""
+        if m.subtitlePickerSelectedSource = "embedded" and m.subtitlePickerSelectedTrackName = trackName
+            return
+        end if
+        m.subtitleIndex = -1
+        m.subtitlePickerSelectedSource = "embedded"
+        m.subtitlePickerSelectedTrackName = trackName
+        m.subtitleDelaySeconds = 0.0
+        SelectSubtitleTrack(trackName)
+        SetCaptionMode("On")
+        LoadSubtitleCues("")
+        HideCustomSubtitles()
+        UpdateCaptionFontForSubtitle()
+        SyncSubtitlePickerDelay()
+        return
+    end if
+
+    if source = "addon" and addonIndex >= 0 and m.subtitleTracks <> invalid and addonIndex < m.subtitleTracks.Count()
+        addonTrack = m.subtitleTracks[addonIndex]
+        addonUrl = RawSubtitleUrl(addonTrack)
+        if addonUrl <> "" and trackName = "" then trackName = addonUrl
+        if addonUrl <> ""
+            if m.subtitlePickerSelectedSource = "addon" and m.subtitleIndex = addonIndex and m.subtitlePickerSelectedTrackName = addonUrl
+                return
+            end if
+            m.subtitleIndex = addonIndex
+            m.subtitlePickerSelectedSource = "addon"
+            m.subtitlePickerSelectedTrackName = addonUrl
+            m.subtitleDelaySeconds = 0.0
+            ClearSubtitleTrack()
+            SetCaptionMode("off")
+            LoadSubtitleCues(addonUrl)
+            UpdateCaptionFontForSubtitle()
+            SyncSubtitlePickerDelay()
+            return
+        end if
+    end if
+
+    if m.subtitlePickerSelectedSource = "off" and m.subtitleIndex < 0 and m.subtitlePickerSelectedTrackName = ""
+        return
+    end if
+    m.subtitleIndex = -1
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    ClearSubtitleTrack()
+    SetCaptionMode("off")
+    LoadSubtitleCues("")
+    HideCustomSubtitles()
+    UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
+end sub
+
+sub ApplyAutoSubtitleSelection()
+    if m.subtitleSession.subtitleUserSelected then return
+    m.subtitleApplyingAuto = true
+
+    addonTracks = m.subtitleTracks
+    if addonTracks = invalid then addonTracks = []
+    availableSubtitleTracks = []
+    if m.video <> invalid and m.video.HasField("availableSubtitleTracks") and m.video.availableSubtitleTracks <> invalid
+        availableSubtitleTracks = m.video.availableSubtitleTracks
+    end if
+    isAddonUrl = {}
+    for each track in addonTracks
+        url = RawSubtitleUrl(track)
+        if url <> "" then isAddonUrl[LCase(url.Trim())] = true
+    end for
+
+    selection = m.subtitleSession.ResolveAutoSelection(PreferredSubtitleLanguage(), addonTracks, availableSubtitleTracks, isAddonUrl)
+    ApplySubtitleSelection(selection, true)
+    m.subtitleApplyingAuto = false
+end sub
+
+
+sub OpenSubtitlePicker(entryButton = 1 as integer)
+    if m.video = invalid or m.subtitlePicker = invalid
+        return
+    end if
+    if m.subtitlePickerOpen then return
+    m.subtitlePickerReturnButtonIndex = entryButton
+    m.subtitlePickerTracks = BuildSubtitlePickerTracks()
+
+    audioTracks = []
+    if m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
+        audioTracks = m.video.availableAudioTracks
+    end if
+
+    hasSubs = m.subtitlePickerTracks.Count() > 0
+    hasAudio = audioTracks.Count() > 1
+    if not hasSubs and not hasAudio
+        Notify(Lang("player", "subtitlePickerNoTracks"))
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowActions", entryButton)
+        return
+    end if
+
+    m.subtitlePickerOpen = true
+    UpdateSubtitleOverlayPosition()
+    if m.video.HasField("enableUI")
+        m.subtitlePickerPreviousEnableUi = m.video.enableUI
+        m.video.enableUI = false
+        m.subtitlePickerUiSuppressed = true
+    end if
+
+    m.subtitlePicker.subtitleTracks = m.subtitlePickerTracks
+    m.subtitlePicker.audioTracks = audioTracks
+    m.subtitlePicker.selectedSubtitleTrackName = m.subtitlePickerSelectedTrackName
+    m.subtitlePicker.selectedSubtitleSource = m.subtitlePickerSelectedSource
+    m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
+    m.subtitlePicker.selectedAudioTrack = CurrentAudioTrack()
+    m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
+    m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
+    if entryButton = 2
+        m.subtitlePicker.mode = "audio"
+    else
+        m.subtitlePicker.mode = "subtitles"
+    end if
+    m.subtitlePicker.open = true
+end sub
+
+sub CloseSubtitlePicker()
+    wasOpen = m.subtitlePickerOpen
+    m.subtitlePickerOpen = false
+    UpdateSubtitleOverlayPosition()
+    if m.subtitlePicker <> invalid then m.subtitlePicker.open = false
+    if m.video = invalid then return
+    if m.subtitlePickerUiSuppressed and m.video.HasField("enableUI")
+        m.video.enableUI = m.subtitlePickerPreviousEnableUi
+        m.subtitlePickerUiSuppressed = false
+    end if
+    if wasOpen and m.playbackControls <> invalid
+        m.playbackControls.callFunc("ShowActions", m.subtitlePickerReturnButtonIndex)
+    else if wasOpen
+        m.top.SetFocus(true)
+    end if
+end sub
+
+sub onSubtitlePickerCloseRequested()
+    CloseSubtitlePicker()
+end sub
+
+sub onSubtitlePickerPreviewTrack()
+    option = m.subtitlePicker.previewTrack
+    if option = invalid then return
+    m.subtitleSession.subtitleUserSelected = true
+    previousSource = m.subtitlePickerSelectedSource
+    previousTrackName = m.subtitlePickerSelectedTrackName
+    previousIndex = m.subtitleIndex
+    m.subtitlePickerSelectedTrackName = option.trackName
+    m.subtitlePickerSelectedSource = option.source
+    trackChanged = (previousSource <> option.source or previousTrackName <> option.trackName or previousIndex <> option.rawIndex)
+    if trackChanged then m.subtitleDelaySeconds = 0.0
+    if option.source = "embedded"
+        m.subtitleIndex = -1
+        SelectSubtitleTrack(option.trackName)
+        SetCaptionMode("On")
+        LoadSubtitleCues("")
+        HideCustomSubtitles()
+    else
+        m.subtitleIndex = option.rawIndex
+        ClearSubtitleTrack()
+        SetCaptionMode("off")
+        LoadSubtitleCues(option.trackName)
+    end if
+    UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
+end sub
+
+sub onSubtitlePickerCommitTrack()
+    onSubtitlePickerPreviewTrack()
+    CloseSubtitlePicker()
+end sub
+
+sub onSubtitlePickerCommitAudio()
+    option = m.subtitlePicker.commitAudio
+    if option = invalid or m.video = invalid or not m.video.HasField("audioTrack") then return
+    m.subtitleSession.audioUserSelected = true
+    if option.track <> "" and option.track <> CurrentAudioTrack() then m.video.audioTrack = option.track
+    CloseSubtitlePicker()
+end sub
+
+sub onSubtitlePickerDisableSubtitles()
+    DisableSubtitlePickerSelection()
+    CloseSubtitlePicker()
+end sub
+
+sub onSubtitlePickerDelayChanged()
+    if m.subtitlePicker = invalid then return
+    SetSubtitleDelay(m.subtitlePicker.delayChanged, false)
+end sub
+
+
+sub DisableSubtitlePickerSelection()
+    m.subtitleSession.subtitleUserSelected = true
+    m.subtitleIndex = -1
+    m.subtitlePickerSelectedSource = "off"
+    m.subtitlePickerSelectedTrackName = ""
+    m.subtitleDelaySeconds = 0.0
+    SetCaptionMode("off")
+    ClearSubtitleTrack()
+    LoadSubtitleCues("")
+    UpdateCaptionFontForSubtitle()
+    SyncSubtitlePickerDelay()
+end sub
+
 ' The content node currently driving the player, or invalid before StartPlayback.
 function CurrentContent() as object
     if m.video <> invalid then return m.video.content
@@ -960,7 +2660,10 @@ sub SetCaptionMode(mode as string)
     if m.video = invalid then return
     if not m.video.HasField("globalCaptionMode") then return
     value = "Off"
-    if mode = "on" then value = "On"
+    if LCase(mode) = "on" then value = "On"
+    currentMode = ""
+    if m.video.globalCaptionMode <> invalid then currentMode = m.video.globalCaptionMode.ToStr()
+    if currentMode = value then return
     m.video.globalCaptionMode = value
 end sub
 
@@ -972,37 +2675,11 @@ sub SelectSubtitleTrack(trackName as string)
     if m.video = invalid then return
     if not m.video.HasField("subtitleTrack") then return
     if trackName = "" then return
+    currentTrack = ""
+    if m.video.subtitleTrack <> invalid then currentTrack = m.video.subtitleTrack.ToStr()
+    if currentTrack = trackName then return
     m.video.subtitleTrack = trackName
 end sub
-
-function BuildSubtitleTracks() as object
-    tracks = []
-    if m.subtitleTracks = invalid then return tracks
-    languageCounts = {}
-    for each track in m.subtitleTracks
-        subtitleUrl = ""
-        if track.DoesExist("url") and track.url <> invalid then subtitleUrl = track.url
-        if subtitleUrl = "" and track.DoesExist("downloadUrl") and track.downloadUrl <> invalid then subtitleUrl = track.downloadUrl
-        if subtitleUrl = "" then
-            continue for
-        end if
-
-        language = TrackDisplayName(track)
-        count = 1
-        if languageCounts.DoesExist(language) then count = languageCounts[language] + 1
-        languageCounts[language] = count
-
-        ' Roku's native Video expects subtitleTracks as an array of associative
-        ' arrays. TrackName must be the downloadable subtitle URL; Url plus
-        ' ContentNode children are not reliably enumerated by the native menu.
-        tracks.Push({
-            Language: m.subtitlePicker.TrackLang(track)
-            Description: language + " " + count.ToStr()
-            TrackName: subtitleUrl
-        })
-    end for
-    return tracks
-end function
 
 function TrackDisplayName(track as object) as string
     if track <> invalid
@@ -1012,25 +2689,45 @@ function TrackDisplayName(track as object) as string
     return Lang("player", "captionsFallback")
 end function
 
-' The Roku locale for the default caption pick, e.g. "es_ES"; a two-letter
-' prefix is what SubtitlesStore.PickTrack matches against the tracks.
-function DeviceLocale() as string
+' Preferred subtitle language from Roku system settings. Prefer the caption
+' language setting (the user's explicit subtitle preference), then fall back to
+' the device UI locale. Normalization/matching is handled by SubtitleLanguages.
+function PreferredSubtitleLanguage() as string
     device = CreateObject("roDeviceInfo")
-    if device <> invalid
-        locale = device.GetCurrentLocale()
-        if locale <> invalid then return locale.ToStr()
-    end if
-    return ""
+    if device = invalid then return ""
+    preferred = ""
+    try
+        captionLang = device.GetPreferredCaptionLanguage()
+        if captionLang <> invalid then preferred = captionLang.ToStr().Trim()
+    catch e
+        preferred = ""
+    end try
+    if preferred <> "" then return preferred
+    locale = ""
+    try
+        currentLocale = device.GetCurrentLocale()
+        if currentLocale <> invalid then locale = currentLocale.ToStr().Trim()
+    catch e
+        locale = ""
+    end try
+    return locale
 end function
 
 sub CustomizeVideoNode()
     if m.video = invalid then return
 
-    ' Before the trick-play tint and independent of it: the native buffering
-    ' suppression has to be armed BEFORE playback so the initial retrieving bar is
-    ' already opted out when it would otherwise appear. It does not depend on
-    ' trickPlayBar, so it cannot live below that guard.
-    SuppressNativeBufferingUi()
+    ' All transport affordances are app-owned now. Keep Video's decoder, stream,
+    ' captions and Options exception, but opt out of its duplicate UI.
+    if m.video.HasField("enableUI") then m.video.enableUI = false
+
+    ' The renderer follows video.position instead of running its own clock, so
+    ' it needs position notifications faster than the 0.5s Video default. 0.25s
+    ' is also the granularity the eventual sync controls will use.
+    if m.video.HasField("notificationInterval") then m.video.notificationInterval = 0.25
+
+    ' Refresh custom action availability before the trickPlayBar early return:
+    ' a firmware without that decorative field must still expose our controls.
+    ConfigurePlaybackControls()
 
     ' trickPlayBar is a member READ, and a read of a member the running Roku OS
     ' does not have THROWS — where a set of a missing member (see
@@ -1056,87 +2753,14 @@ sub CustomizeVideoNode()
     end try
 end sub
 
-' The platform's buffering feedback is NOT one widget — it is three internal
-' nodes, and the app-owned logo reveal is meant to be the only one on screen:
+' Roku's buffering feedback is spread across internal SceneGraph nodes. The
+' app-owned logo reveal is the branded buffering indicator when available:
 '
 '   - retrievingBar (documented READ_WRITE field, an internal ProgressBar): the
 '     bottom bar shown while the stream first loads.
 '   - bufferingBar (documented READ_WRITE field, an internal ProgressBar): the
 '     bottom bar + percentage shown on a re-buffer.
 '
-' The only OFFICIAL way to kill all of them at once is enableUI = false, but that
-' also removes trick play, the pause screen, and BIF navigation — the whole native
-' chrome this screen depends on. So this suppresses the three internals directly
-' instead, leaving enableUI on.
-'
-' Why it has to be re-run, not done once: the OS re-shows the bars and the wheel
-' on EVERY buffer event. A single hide at play start is undone by the first
-' re-buffer. So this runs at play start (from CustomizeVideoNode) AND from the
-' state observer's "buffering" branch, per event.
-'
-' It only acts when a logo is present (HasLogo): with no logo the reveal never
-' shows, and a stream that shows NO buffering feedback at all is a certification
-' risk on slow connections. Without a logo the native indicators stay as the
-' fallback.
-'
-' Everything here is decoration and is guarded as decoration: a READ of a member
-' the running OS lacks THROWS, so every field access is wrapped, and a missing
-' field, a missing node, or a future OS that renames or drops these internals costs
-' only the hide (the wheel simply shows again).
-'
-' THE ONE RULE THIS FUNCTION MAY NEVER BREAK: it must not throw. It runs inside
-' CreateVideo → StartPlayback, which is inside onResolveResult's handoff try, so
-' anything that escapes aborts the handoff BEFORE m.video.content is assigned: the
-' play dies behind "The player could not start.", the pulse freezes into the dimmed
-' logo, and the still-running caption drain overwrites that message — a dead player
-' indistinguishable from one that never began. That is not hypothetical; the first
-' version of this reached for the wheel with a method roSGNode does not have
-' (FindNodesByType), left it unguarded, and stopped every play. Hence the single
-' outer try below, ON TOP of the per-step guards: the guards keep one failure from
-' stopping the others, the outer try is the guarantee that no failure reaches the
-' player.
-sub SuppressNativeBufferingUi()
-    if m.video = invalid then return
-    if not HasLogo() then return
-    try
-        ' Persistent, set it once and the OS stops auto-showing the initial
-        ' retrieving bar for good. Undocumented field, so HasField-guarded: on an
-        ' OS without it this is a no-op and the per-event hide below still covers
-        ' it.
-        if m.video.HasField("retrievingBarVisibilityAuto") then m.video.retrievingBarVisibilityAuto = false
-        HideNativeBufferingUi()
-    catch e
-        ' Failure only, so this never appears in a healthy play's log — but if a
-        ' future OS makes this throw, the line says so instead of letting the
-        ' suppression vanish silently.
-        print "[video] buffering suppression aborted (playback unaffected): " ; e.message
-    end try
-end sub
-
-' The per-event half: bring the two bars and the wheel back down. Cheap enough to
-' call on every buffer event, and idempotent, so there is no bookkeeping about
-' what has already been hidden.
-sub HideNativeBufferingUi()
-    if m.video = invalid then return
-    if not HasLogo() then return
-
-    ' bufferingBar/retrievingBar are documented fields, but a READ of either on an
-    ' OS that lacks it still throws — hence the wrap, not just a HasField.
-    try
-        bar = m.video.bufferingBar
-        if bar <> invalid then bar.visible = false
-    catch e
-        print "[video] bufferingBar not hideable on this OS: " ; e.message
-    end try
-    try
-        bar = m.video.retrievingBar
-        if bar <> invalid then bar.visible = false
-    catch e
-        print "[video] retrievingBar not hideable on this OS: " ; e.message
-    end try
-
-end sub
-
 ' The Video node is declared in XML so Roku owns its native UI lifecycle. The
 ' screen is a static child reused across plays, so the node outlives a pop and is
 ' re-armed here on every play.
@@ -1185,7 +2809,7 @@ sub StartPlayback(url as string, streamFormat = "" as string, requestHeaders = i
     if m.video.HasField("enablePositionTracking") then m.video.enablePositionTracking = true
     ApplySubtitleIndex(content)
     m.video.content = content
-    m.video.SetFocus(true)
+    m.top.SetFocus(true)
 
     ' Play is asked for on the NEXT tick, not this one. Handing the node its
     ' content and its control in the same tick lets it act on `control` before it
@@ -1246,10 +2870,10 @@ end sub
 ' and the budget is what ends it if the drain never does.
 '
 ' The budget is spent or the drain drained: either way this ends with exactly
-' one `control = "play"`. A spent budget also reaps the drain (CancelSubtitles
-' unobserves the task, so a late result can never arrive and can never be
-' written mid-play), and the play is flagged started so any result that does
-' somehow land afterwards is refused rather than applied.
+' one `control = "play"`. A spent budget releases playback but does NOT cancel
+' the drain: providers may still respond and their tracks are merged for the
+' subtitle picker, but onSubtitleResult will not write SubtitleTracks onto a
+' playing Video node mid-play.
 sub onPlayKickFire()
     if not m.playArmed then return
     m.playArmed = false
@@ -1266,8 +2890,8 @@ sub onPlayKickFire()
             return
         end if
         ' No timer, no way to wait for it: fall through and play.
-    else if m.subtitleHoldTicks >= m.subtitleHoldMaxTicks
-        CancelSubtitles()
+    else if m.subtitleHoldTicks >= m.subtitleHoldMaxTicks and SubtitlesStillDraining()
+        print "[subs] subtitle hold budget spent; starting playback and continuing drain for picker"
     end if
     m.playStarted = true
     StopPreVideoPulse()
@@ -1287,16 +2911,23 @@ end function
 ' here — see StartPlayback for why an unset format is not a safe default.
 
 ' Surface playback state on the status line for the grab-before-video resolve
-' phase and for failures: a broken stream is a message, not a silent black
-' frame. The native chrome owns everything once the platform has a stream.
+' phase and for failures: a broken stream is a message, not a silent black frame.
 sub onVideoStateChanged()
     if m.video = invalid then return
     state = m.video.state
     if state = invalid then return
+    if m.playbackControls <> invalid then m.playbackControls.videoPlaying = (state = "playing")
+    ' A picker left over from a paused play must not outlive that play. Closing
+    ' it here prevents a focused invisible Group from leaking into the next play.
+    if state = "error" or state = "finished" or state = "stopped" then CloseSubtitlePicker()
     if state = "playing"
+        hadPlayed = m.hasPlayed
         m.hasPlayed = true
+        if m.subtitleSession <> invalid then m.subtitleSession.MarkHasPlayed()
         m.status.text = ""
         HideBuffering()
+        if not hadPlayed then RenderSubtitleAt(CurrentVideoPosition())
+        UpdateTorrentStatsVisibility()
     else if state = "error" and m.hasPlayed = true and not NotPlayableOnDevice() and m.recoverCount < STALL_MAX_RECOVERIES()
         ' Mid-play failure of a stream that was already playing: almost always
         ' the connection to the host dropping. Reopen at the last good position
@@ -1323,22 +2954,42 @@ sub onVideoStateChanged()
         if code <> 0 then message = Fill(Lang("player", "playbackFailedCode"), { message: message, code: Str(code).Trim() })
         m.status.text = message
         HideBuffering()
+        HideCustomSubtitles()
         LogVideoError()
     else if state = "buffering"
         ' The platform's own buffering UI (wheel + bars) is suppressed in favor of
-        ' the app-owned reveal, so the pre-video indicators yield together: the
+        ' the app-owned reveal/status, so the pre-video indicators yield together:
         ' pulse freezes into the reveal pose, the "Loading subtitles x/n" line
-        ' goes, and the native wheel/bars come down so only the logo fill shows.
+        ' goes, and native wheel/bars come down so only app buffering feedback remains.
         ' By the time a play can reach buffering, the drain is over or has been
         ' reaped — nothing is still being waited on.
         StopPreVideoPulse()
         m.status.text = ""
-        SuppressNativeBufferingUi()
-        if HasLogo() then m.bufferingGroup.visible = true
+        if m.playbackControls <> invalid and m.playbackControls.active
+            m.playbackControls.callFunc("HideControls")
+            m.top.SetFocus(true)
+        end if
+        if HasLogo()
+            m.bufferingGroup.visible = true
+        else
+            m.status.text = ""
+            if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = true
+            if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+            if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = "0%"
+        end if
     else if state = "paused"
         PublishWatchState()
+        if m.subtitlePickerOpen <> true and m.playbackControls <> invalid and not m.playbackControls.active
+            m.playbackControls.callFunc("ShowProgress")
+        end if
     else if state = "finished" or state = "stopped"
         HideBuffering()
+        HideCustomSubtitles()
+    end if
+    if state = "error" or state = "finished" or state = "stopped"
+        HideBuffering()
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("HideControls")
+        m.top.SetFocus(true)
     end if
 end sub
 
@@ -1390,18 +3041,147 @@ end sub
 ' own keys when this handler lets them through, so nothing is intercepted and
 ' every key except Back falls through to the focused Video node.
 '
+' The exception is the app-owned subtitle picker. It is a sibling Group that
+' takes focus only while visible, so OnKeyEvent is called for its keys (on OS 8
+' a focused Video consumes * before the screen ever sees it). Keys are consumed
+' ONLY while the picker is open; when it closes focus goes back to the Video and
+' the native path below is byte-for-byte the previous behaviour.
+'
+' The remote follows the cards' geometry: Up/Down move the language/audio lists,
+' step from embedded to add-on variants, then to Delay; Left/Right move the
+' numbered variants and cross to audio. OK applies the hovered choice, Back
+' closes, and closing restores the action button that opened the tray.
+'
 ' Before the stream resolves (or after a failure) there is no video: Back still
 ' pops (OnBackPressed returns false) and every other key is swallowed so a
 ' press routes nowhere else. Everything else falls through (Back reaches the
 ' stack → stop + save + pop).
 function OnKeyEvent(key as string, press as boolean) as boolean
-    if not press then return false
+    if not press
+        if (key = "rewind" or key = "fastforward") and m.playbackControls <> invalid
+            m.playbackControls.callFunc("StopTrickPlayHold")
+        end if
+        return false
+    end if
+
+    if m.subtitlePickerOpen
+        ' Play/pause bubbles up from the picker so playback can be toggled
+        ' without closing the picker.
+        if key = "play" or key = "pause"
+            if m.video <> invalid
+                if m.video.state = "playing"
+                    m.video.control = "pause"
+                    ShowPlaybackFeedback(false)
+                else
+                    m.video.control = "resume"
+                    ShowPlaybackFeedback(true)
+                end if
+            end if
+            return true
+        end if
+        ' The picker component owns the rest of the keys while open. This is a
+        ' safety net in case focus routing delivers an event here.
+        if key = "back" or key = "options" then CloseSubtitlePicker()
+        return true
+    end if
+
     if m.video = invalid
         if key = "back" then return false
         return true
     end if
+
+    if not m.hasPlayed
+        if key = "back" or key = "options" then return false
+        return true
+    end if
+
+    if key = "pause"
+        m.video.control = "pause"
+        ShowPlaybackFeedback(false)
+        if m.playbackControls <> invalid
+            if m.playbackControls.active
+                if m.playbackControls.callFunc("CurrentMode") = "actions"
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                end if
+            else
+                m.playbackControls.callFunc("ShowProgress")
+            end if
+        end if
+        return true
+    else if key = "play"
+        videoState = m.video.state
+        if videoState = "playing"
+            m.video.control = "pause"
+            ShowPlaybackFeedback(false)
+            if m.playbackControls <> invalid and m.playbackControls.active and m.playbackControls.callFunc("CurrentMode") = "actions"
+                m.playbackControls.callFunc("HandleTransportKey", key)
+            else if m.playbackControls <> invalid and not m.playbackControls.active
+                m.playbackControls.callFunc("ShowProgress")
+            end if
+        else if videoState = "paused"
+            if m.playbackControls <> invalid and m.playbackControls.active
+                if m.playbackControls.callFunc("CurrentMode") = "progress"
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                else
+                    m.video.control = "resume"
+                    ShowPlaybackFeedback(true)
+                    m.playbackControls.callFunc("HandleTransportKey", key)
+                    m.playbackControls.callFunc("StartResumeAutoHide")
+                end if
+            else
+                m.video.control = "resume"
+                ShowPlaybackFeedback(true)
+            end if
+        end if
+        return true
+    else if key = "rewind" or key = "fastforward"
+        if m.playbackControls <> invalid
+            delta = -1
+            if key = "fastforward" then delta = 1
+            m.playbackControls.callFunc("BeginTrickPlay", delta)
+        end if
+        return true
+    end if
+
+    ' The top screen owns input while the controls are hidden. The focused
+    ' PlaybackControls component handles all directional navigation when shown.
+    if key = "back" or key = "options" then return false
+    if m.playbackControls <> invalid and m.playbackControls.active then return false
+    if key = "OK"
+        videoState = m.video.state
+        if videoState = "playing"
+            m.video.control = "pause"
+            ShowPlaybackFeedback(false)
+            if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        else if videoState = "paused"
+            m.video.control = "resume"
+            ShowPlaybackFeedback(true)
+        end if
+        return true
+    else if key = "left" or key = "right"
+        PauseVideoForControls()
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowProgress")
+        return true
+    else if key = "up" or key = "down"
+        videoState = m.video.state
+        if videoState = "playing" and SubtitleDelayAdjustable()
+            direction = 1
+            if key = "down" then direction = -1
+            AdjustSubtitleDelay(direction)
+            return true
+        end if
+        PauseVideoForControls()
+        if m.playbackControls <> invalid then m.playbackControls.callFunc("ShowActions", 0)
+        return true
+    end if
     return false
 end function
+
+sub PauseVideoForControls()
+    if m.video = invalid then return
+    videoState = m.video.state
+    if videoState = "playing" then m.video.control = "pause"
+end sub
 
 ' The buffering logo tracks Video.bufferingStatus for real: percentage (0-100)
 ' is "% buffering complete", reported on every segment fetch, so the left-to-right
@@ -1413,13 +3193,20 @@ sub onBufferingStatusChanged()
     status = m.video.bufferingStatus
     if status = invalid
         HideBuffering()
+        videoState = m.video.state
+        if videoState = "buffering" then m.status.text = ""
         return
     end if
     pct = status.percentage
     if pct = invalid then pct = 0
     if pct < 0 then pct = 0
     if pct > 100 then pct = 100
-    m.logoFront.clippingRect = [0, 0, Int(900 * pct / 100), 506]
+    if m.logoFront <> invalid then m.logoFront.clippingRect = [0, 0, Int(900 * pct / 100), 506]
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = Int(pct).ToStr() + "%"
+    if not HasLogo() and m.noLogoBufferingGroup <> invalid and m.video.state = "buffering"
+        m.noLogoBufferingGroup.visible = true
+        if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "start"
+    end if
 end sub
 
 function HasLogo() as boolean
@@ -1430,6 +3217,9 @@ end function
 sub HideBuffering()
     if m.logoFront <> invalid then m.logoFront.clippingRect = [0, 0, 0, 506]
     if m.bufferingGroup <> invalid then m.bufferingGroup.visible = false
+    if m.noLogoBufferingGroup <> invalid then m.noLogoBufferingGroup.visible = false
+    if m.noLogoSpinnerAnim <> invalid then m.noLogoSpinnerAnim.control = "stop"
+    if m.noLogoBufferPercent <> invalid then m.noLogoBufferPercent.text = ""
 end sub
 
 ' Back records the position (while the node can still report one) and declines,
@@ -1446,7 +3236,8 @@ end function
 ' Scene and survive the pop, so the next play re-arms them in CreateVideo.
 function OnExit() as void
     CancelResolve()
-    CancelSubtitles()
+    CancelSubtitles(true)
+    CloseSubtitlePicker()
     SavePosition()
     ResetVideoNode()
 end function
@@ -1481,13 +3272,25 @@ sub ResetVideoNode()
     ' anyway — that is onVideoStateChanged's "The player could not start." — but
     ' it must not also inherit stale text on the way there.
     m.status.text = ""
+    ' ResetVideoNode is called both from OnExit and while reopening the same
+    ' static screen; close here as well so no cross-play path can leave the
+    ' hidden picker holding focus or its stale language rows on screen.
+    CloseSubtitlePicker()
+    StopTorrentStats()
+    if m.torrentStatsLabel <> invalid
+        m.torrentStatsLabel.text = ""
+        m.torrentStatsLabel.visible = false
+    end if
+    m.torrentStatsIsTorrent = false
     if m.stallWatch <> invalid then m.stallWatch.control = "stop"
     if m.recoverKick <> invalid then m.recoverKick.control = "stop"
     ResetRecovery()
     if m.video = invalid then return
     m.video.control = "stop"
     m.video.content = invalid
+    if m.video.HasField("enableUI") then m.video.enableUI = true
     ClearSubtitleTrack()
+    CancelCustomSubtitles()
     HideBuffering()
 end sub
 

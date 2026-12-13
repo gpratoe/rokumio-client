@@ -85,6 +85,9 @@
         <function name="SettingsGetHiddenHomeCatalogs" />
         <function name="SettingsGetLanguage" />
         <function name="SettingsGetServerAddress" />
+        <function name="SettingsGetSubtitleSize" />
+        <function name="SettingsGetSubtitleStyle" />
+        <function name="SettingsGetSubtitleColor" />
         <function name="SettingsIsHomeCatalogVisible" />
         <function name="SettingsSaveFailed" />
         <function name="SettingsSetAudioPassthrough" />
@@ -93,6 +96,9 @@
         <function name="SettingsSetHomeCatalogVisible" />
         <function name="SettingsSetLanguage" />
         <function name="SettingsSetServerAddress" />
+        <function name="SettingsSetSubtitleSize" />
+        <function name="SettingsSetSubtitleStyle" />
+        <function name="SettingsSetSubtitleColor" />
         <function name="SwitchSession" />
         <function name="TextsFor" />
         <function name="TimeNowIso" />
@@ -119,6 +125,7 @@
     <script type="text/brightscript" uri="pkg:/source/stores/StremioLibraryCodec.bs" />
     <script type="text/brightscript" uri="pkg:/source/stores/LibraryStore.bs" />
     <script type="text/brightscript" uri="pkg:/source/stores/PlaybackStore.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
     <script type="text/brightscript" uri="pkg:/source/stores/SubtitlesStore.bs" />
     <script type="text/brightscript" uri="pkg:/source/stores/TextsStore.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/AddonJson.brs" />

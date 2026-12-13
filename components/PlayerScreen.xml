@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="PlayerScreen" extends="Screen">
-    <!-- Minimal player pushed from StreamsScreen with { stream, serverAddress,
-         metaType, metaId, videoId, season, episode, position, name, poster,
-         logo, ... }. The stream is resolved here (logo pulse while the torrent
-         engine warms up), then playback runs on Roku's native player chrome —
-         the pause screen, seek/trick-play, and Options/captions dialog belong
-         to the platform. Pops on Back and records the watched position through
-         LibraryStore.SetPosition. The buffering logo is the one branded piece
-         that stays.
+    <!-- Player pushed from StreamsScreen with { stream, serverAddress, metaType,
+         metaId, videoId, season, episode, position, name, poster, logo, ... }.
+         The Video node remains the playback engine, while PlaybackControls owns
+         transport navigation and the existing picker owns subtitles/audio.
+         Roku's fullscreen Options/captions dialog remains native. Pops on Back
+         and records the watched position through LibraryStore.SetPosition.
          A static child of MainScene, reused across plays: OnBackPressed only
          records the position and declines, the stack pops, and OnExit cancels
          the resolve and sends the Video node a plain stop. The node survives the
@@ -28,6 +26,10 @@
     <script type="text/brightscript" uri="pkg:/components/PlayerScreen.brs" />
     <script type="text/brightscript" uri="pkg:/source/core/AsyncTask.bs" />
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/CaptionStyle.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleSync.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleSession.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/Helpers.brs" />
     <script type="text/brightscript" uri="pkg:/source/util/AddonJson.brs" />
 
@@ -37,8 +39,98 @@
             id="video"
             width="1920"
             height="1080"
-            enableUI="true"
+            enableUI="false"
             enableTrickPlay="true" />
+
+        <!-- App-owned transport surface is above the video but below captions. -->
+        <PlaybackControls id="playbackControls" />
+
+        <!-- Custom subtitle renderer. It is a sibling AFTER the Video so it
+             paints above the stream, but has no focusable child: every remote
+             key still reaches the native Video. CaptionStyle.bs is the single
+             source of truth for the look; ApplyCaptionStyle pushes its values
+             into the shared Font and the subtitleContentGroup below. Change
+             subtitleYOffset there to move every caption row together. Native
+             captions remain the exact fallback. -->
+        <Group id="subtitleOverlay" visible="false">
+            <Font
+                id="captionFont"
+                uri="pkg:/fonts/LiberationSans-Bold.ttf"
+                size="48" />
+            <Group id="subtitleContentGroup" translation="[0, 0]">
+                <Rectangle id="subtitleWindow" translation="[80, 634]" width="1760" height="389" />
+                <Group id="subtitleLine1Group" translation="[80, 645]">
+                    <Rectangle id="subtitleLine1Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine1Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine1"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+                <Group id="subtitleLine2Group" translation="[80, 771]">
+                    <Rectangle id="subtitleLine2Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine2Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine2"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+                <Group id="subtitleLine3Group" translation="[80, 917]">
+                    <Rectangle id="subtitleLine3Bg" width="0" height="115" />
+                    <Label
+                        id="subtitleLine3Shadow"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                    <Label
+                        id="subtitleLine3"
+                        width="1760"
+                        height="115"
+                        horizAlign="center"
+                        vertAlign="center"
+                        wrap="false"
+                        font="dictionary:captionFont" />
+                </Group>
+            </Group>
+        </Group>
+
+        <PlaybackFeedback id="playbackFeedback" />
+        <Label
+            id="torrentStatsLabel"
+            translation="[40, 40]"
+            width="1840"
+            height="36"
+            horizAlign="right"
+            font="font:SmallBoldSystemFont"
+            visible="false" />
+        <Timer id="torrentStatsTimer" duration="2" repeat="true" />
+        <SubtitlePicker id="subtitlePicker" />
+
         <Label
             id="playerStatus"
             translation="[40, 812]"
@@ -67,6 +159,31 @@
                 opacity="1.0"
                 loadDisplayMode="scaleToFit"
                 />
+        </Group>
+
+        <Group id="noLogoBufferingGroup" visible="false">
+            <Poster
+                id="noLogoSpinner"
+                uri="pkg:/images/logo.png"
+                translation="[912, 476]"
+                width="96"
+                height="64"
+                scaleRotateCenter="[48, 32]"
+                opacity="0.9" />
+            <Label
+                id="noLogoBufferPercent"
+                translation="[860, 584]"
+                width="200"
+                height="40"
+                horizAlign="center"
+                vertAlign="center"
+                font="font:SmallBoldSystemFont" />
+            <Animation id="noLogoSpinnerAnim" duration="1.0" repeat="true">
+                <FloatFieldInterpolator
+                    fieldToInterp="noLogoSpinner.rotation"
+                    key="[0.0, 1.0]"
+                    keyValue="[0.0, 6.283185]" />
+            </Animation>
         </Group>
 
         <!-- The Stremio-style pre-video pulse: while playback is being prepared

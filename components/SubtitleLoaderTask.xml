@@ -7,6 +7,7 @@
         <field id="result" type="assocarray" alwaysNotify="true" />
     </interface>
     <script type="text/brightscript" uri="pkg:/source/stores/Transport.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/SubtitleLanguages.bs" />
     <script type="text/brightscript" uri="pkg:/source/stores/SubtitlesStore.bs" />
     <script type="text/brightscript" uri="pkg:/source/util/AddonJson.brs" />
     <script type="text/brightscript" uri="pkg:/components/SubtitleLoaderTask.brs" />

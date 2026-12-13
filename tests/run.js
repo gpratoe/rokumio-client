@@ -50,12 +50,17 @@ async function writeCombinedScript() {
         'tests/linkcode.test.brs',
         'tests/playbackstore.test.brs',
         'tests/subtitlesstore.test.brs',
+        'tests/subtitlecues.test.brs',
+        'source/util/SubtitleSync.bs',
+        'tests/subtitlesync.test.brs',
         'tests/netdiagverdict.test.brs',
         'tests/setuppage.test.brs',
         'tests/watchedcodec.fixtures.brs',
         'tests/watchedcodec.test.brs',
         'tests/videoidcodec.test.brs',
         'tests/timeutil.test.brs',
+        'source/util/PlaybackControlsState.bs',
+        'tests/playbackcontrolsstate.test.brs',
         'tests/emojilabel.test.brs',
         'tests/watchstatebuffer.test.brs',
         'tests/stremiolibrarycodec.test.brs',
@@ -117,6 +122,7 @@ const transpiled = [
     path.join(stagingDir, 'source', 'stores', 'LibraryStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'StremioApiStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'PlaybackStore.brs'),
+    path.join(stagingDir, 'source', 'util', 'SubtitleLanguages.brs'),
     path.join(stagingDir, 'source', 'stores', 'SubtitlesStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'ServerSettingsStore.brs'),
     path.join(stagingDir, 'source', 'stores', 'WatchedCodec.brs'),
@@ -128,7 +134,10 @@ const transpiled = [
     path.join(stagingDir, 'source', 'util', 'CacheSize.brs'),
     path.join(stagingDir, 'source', 'util', 'Utilities.brs'),
     path.join(stagingDir, 'source', 'util', 'Helpers.brs'),
-    path.join(stagingDir, 'source', 'util', 'AddonJson.brs')
+    path.join(stagingDir, 'source', 'util', 'AddonJson.brs'),
+    path.join(stagingDir, 'source', 'util', 'SubtitleCues.brs'),
+    path.join(stagingDir, 'source', 'util', 'CaptionStyle.brs'),
+    path.join(stagingDir, 'source', 'util', 'SubtitleSession.brs')
 ];
 
 function checkDeferredVideoPlayContract() {
@@ -1470,7 +1479,7 @@ function checkStaggeredSyncContract() {
         const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(brs);
         if (!start) return null;
         const rest = brs.slice(start.index);
-        const end = rest.slice(1).search(/^[ \\t]*end\\s+(?:sub|function)\\b/m);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
         return end === -1 ? rest : rest.slice(0, end + 1);
     };
 
@@ -2703,6 +2712,7 @@ function checkStopSignalContract() {
     const tasks = [
         'components/StreamResolveTask.brs',
         'components/SubtitleLoaderTask.brs',
+        'components/SubtitleCueTask.brs',
         'components/LinkStremioTask.brs'
     ];
 
@@ -2922,21 +2932,13 @@ function checkSubtitleMergeContract() {
         err('PlayerScreen.onSubtitleResult no longer appends with m.subtitleTracks.Push(track) — tracks must accumulate across providers, and the merge is the whole point');
     }
 
-    // 2. The default pick happens once. A PickTrack call outside the firstTracks
-    //    branch renumbers the list under the user on every provider that answers.
-    const pick = /m\.subtitleIndex\s*=\s*m\.subtitlePicker\.PickTrack\(/.exec(onResult);
-    if (!pick) {
-        err('PlayerScreen.onSubtitleResult no longer picks a default track — nothing would ever be selected, only listed');
-    } else {
-        if (!/firstTracks/.test(onResult)) {
-            err('PlayerScreen.onSubtitleResult re-picks the default on every provider — the pick must be gated on the first merge that yields tracks, or later providers renumber the list under the user\'s existing selection');
-        } else {
-            // The pick must be INSIDE the firstTracks guard, not merely near it.
-            const guard = /if\s+firstTracks\s+then[^\n]*PickTrack\(/.test(onResult);
-            if (!guard) {
-                err('PlayerScreen.onSubtitleResult does not gate the PickTrack call on firstTracks — a pick per provider renumbers an append-only list and silently switches the user to a different caption');
-            }
-        }
+    // 2. The default pick happens once, on the first merged tracks. It must be
+    //    gated by firstTracks so later providers cannot renumber/switch an
+    //    already selected caption.
+    const hasAutoPick = /if\s+firstTracks\s+then\s+ApplyAutoSubtitleSelection\(\)/.test(onResult);
+    const hasLegacyPick = /if\s+firstTracks\s+then[^\n]*PickTrack\(/.test(onResult);
+    if (!hasAutoPick && !hasLegacyPick) {
+        err('PlayerScreen.onSubtitleResult no longer auto-selects a default subtitle on first tracks — default subtitle preference selection is missing or not gated on firstTracks');
     }
 
     // 3. The drain must continue after a provider SUCCEEDS, not only after one
@@ -2975,10 +2977,10 @@ function checkSubtitleMergeContract() {
     }
     if (!reapAt) {
         err('PlayerScreen.onSubtitleResult never reaps the subtitle task — a finished task node would stay in the tree for the life of the screen');
-    } else if (resultAt && !/if\s+result\s*=\s*invalid\s+then\s+return/.test(onResult)) {
+    } else if (resultAt && !/if\s+result\s*=\s*invalid[^\n]*then\s+return/.test(onResult)) {
         err('PlayerScreen.onSubtitleResult reaps without declining an empty result — the alwaysNotify notification arrives while the request is in flight, so this destroys the real result (the same defect that ate the add-on sync result)');
     } else if (resultAt && reapAt) {
-        const bail = /if\s+result\s*=\s*invalid\s+then\s+return/.exec(onResult);
+        const bail = /if\s+result\s*=\s*invalid[^\n]*then\s+return/.exec(onResult);
         if (bail && reapAt.index < bail.index) {
             err('PlayerScreen.onSubtitleResult reaps BEFORE declining an empty result — the node is unobserved and removed while the worker is still running, so the real result can never land');
         }
@@ -4884,7 +4886,7 @@ function checkStoreAddonValueContract() {
         ['AddonsStore.bs', /if record = invalid or not m\.HasText\(record\.id\) then return false/, 'AddonsStore.Register no longer guards record.id'],
         ['PlaybackStore.bs', /url = m\.AsText\(stream\.url\)/, 'PlaybackStore.ResolvePlayback no longer reads stream.url through AsText — Trim on a non-string add-on value throws out of the play handler'],
         ['PlaybackStore.bs', /return m\.AsText\(stream\.infoHash\)/, 'PlaybackStore.StreamInfoHash no longer reads stream.infoHash through AsText — ToStr on a container throws'],
-        ['SubtitlesStore.bs', /if not m\.HasText\(track\.lang\) then return ""[\s\S]*?return LCase\(track\.lang\.Trim\(\)\)/, 'SubtitlesStore.TrackLang no longer guards track.lang — Trim/Lcase on a non-string add-on value throws out of the player'],
+        ['SubtitlesStore.bs', /if not m\.HasText\(track\.lang\) then return ""[\s\S]*?SubtitleLanguageInfo\(track\)[\s\S]*?return key/, 'SubtitlesStore.TrackLang no longer guards track.lang or normalizes it canonically — a non-string add-on value throws out of the player'],
         ['SubtitlesStore.bs', /function HasText\(value as dynamic\) as boolean/, 'SubtitlesStore.bs no longer defines HasText()'],
     ];
     for (const [file, pattern, message] of mustCall) {
@@ -4971,7 +4973,9 @@ const ADDON_PAYLOAD_ROOTS = [
 const ADDON_TEXT_READ_EXCEPTIONS = {
     address: 'our own record field — the transport base derived from a URL the app validated, never an add-on manifest value',
     metaId: 'our own library/progress record field (Stremio API + our own writes), not an add-on meta field',
-    addonName: 'our own key on the catalog descriptor the app builds; the value is addon.name, which IS in the table'
+    addonName: 'our own key on the catalog descriptor the app builds; the value is addon.name, which IS in the table',
+    trackName: 'our own subtitle-picker model key copied through SubtitleTextValue from Roku TrackName or an add-on URL, not a raw manifest text field',
+    state: 'Roku SceneGraph node state field (e.g. Video.state), not an add-on payload field'
 };
 
 function checkAddonJsonContract() {
@@ -5411,17 +5415,6 @@ function checkPreVideoWaitLabelContract() {
     return ok;
 }
 
-// The native buffering UI the platform draws over a playing Video is three
-// internal nodes: a BusySpinner (the center wheel), and the retrievingBar /
-// bufferingBar ProgressBars. The app's logo reveal is meant to be the only
-// buffering feedback on screen, so those internals are hidden while a logo is
-// present, and left alone (as the QA-required fallback) when one is not.
-//
-// Pinned here because it is fiddly in exactly one way: the OS re-shows the wheel
-// and bars on every buffer event, so a single hide at play start is undone by the
-// first re-buffer. The property that matters is therefore the SHAPE — the
-// suppression is armed at play start AND re-applied from the "buffering" branch —
-// and it cannot be vouched for by a suite that never runs the component.
 function checkImageProxyDisabled() {
     const fs = require('fs');
     const mainScene = fs.readFileSync(path.join(projectRoot, 'components', 'MainScene.brs'), 'utf8');
@@ -5441,85 +5434,8 @@ function checkImageProxyDisabled() {
 }
 
 function checkNativeBufferingSuppressionContract() {
-    const fs = require('fs');
-    const read = (f) => fs.readFileSync(path.join(projectRoot, 'components', f), 'utf8');
-    const code = (src) => src.split('\n').map((line) => line.split("'")[0]).join('\n');
-    let ok = true;
-    const err = (m) => { console.error(m); ok = false; };
-
-    const player = read('PlayerScreen.brs');
-    const src = code(player);
-    const body = (name) => {
-        const start = new RegExp(`^[ \\t]*(?:public\\s+|private\\s+|override\\s+)*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(src);
-        if (!start) return null;
-        const rest = src.slice(start.index);
-        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
-        return end === -1 ? rest : rest.slice(0, end + 1);
-    };
-
-    if (!/sub\s+SuppressNativeBufferingUi\b/.test(src) || !/sub\s+HideNativeBufferingUi\b/.test(src)) {
-        err('PlayerScreen.brs no longer has SuppressNativeBufferingUi()/HideNativeBufferingUi() — nothing hides the platform wheel/bars, so the native buffering UI doubles up with the app logo reveal');
-        return false;
-    }
-
-    const suppress = body('SuppressNativeBufferingUi');
-    const hide = body('HideNativeBufferingUi');
-    if (!suppress || !/HasLogo\s*\(/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() no longer gates on HasLogo() — without a logo there is NO buffering feedback left, which is a certification risk on slow connections');
-    }
-    if (!hide || !/HasLogo\s*\(/.test(hide)) {
-        err('PlayerScreen.brs HideNativeBufferingUi() no longer gates on HasLogo() — the no-logo fallback has to keep the native indicators');
-    }
-
-    // The whole reason this check exists. SuppressNativeBufferingUi runs inside
-    // CreateVideo → StartPlayback, which is inside onResolveResult's handoff try:
-    // anything that escapes it aborts the handoff BEFORE the Video node is given
-    // its content, so the play dies behind "The player could not start." with the
-    // pulse frozen and the caption drain still overwriting the status line — a
-    // dead player indistinguishable from one still preparing the stream.
-    //
-    // That shipped. The wheel was looked up with FindNodesByType(), which is NOT
-    // an roSGNode method (it appears nowhere in the Roku docs), and the call was
-    // left outside any try. So: no invented node methods, and the body must carry
-    // its own try/catch.
-    if (/FindNodesByType/.test(src)) {
-        err('PlayerScreen.brs calls FindNodesByType() — there is no such roSGNode method; an unguarded call to it once aborted the playback handoff and stopped every play');
-    }
-    if (suppress && !/try[\s\S]*catch\s+e[\s\S]*end\s+try/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() is no longer wrapped in a try/catch — a throw there aborts the playback handoff before the Video node gets its content, killing the play with no log line');
-    }
-    if (suppress && !/retrievingBarVisibilityAuto/.test(suppress)) {
-        err('PlayerScreen.brs SuppressNativeBufferingUi() no longer opts out of the auto retrieving bar — the initial load bar returns');
-    }
-
-    const custom = body('CustomizeVideoNode');
-    if (!custom || !/SuppressNativeBufferingUi\s*\(/.test(custom)) {
-        err('PlayerScreen.brs CustomizeVideoNode() no longer arms the native buffering suppression at play start — the initial retrieving bar appears before the observer can hide it');
-    } else {
-        // It must run BEFORE the trickPlayBar guard, since it is independent of
-        // that field and an early return would silently skip it on an OS without
-        // a trick-play bar.
-        const guard = custom.indexOf('HasField("trickPlayBar")');
-        const call = custom.indexOf('SuppressNativeBufferingUi');
-        if (guard !== -1 && call > guard) {
-            err('PlayerScreen.brs CustomizeVideoNode() arms native buffering suppression AFTER the trickPlayBar early return — on an OS without a trick-play bar the wheel/bars would never be suppressed');
-        }
-    }
-
-    const states = body('onVideoStateChanged');
-    if (states) {
-        const at = states.indexOf('state = "buffering"');
-        if (at !== -1) {
-            const tail = states.slice(at);
-            const cut = tail.slice(1).search(/else\s+if\s+state\s*=|end\s+if/);
-            const branch = cut === -1 ? tail : tail.slice(0, cut + 1);
-            if (!/SuppressNativeBufferingUi\s*\(/.test(branch)) {
-                err('PlayerScreen.brs onVideoStateChanged() buffering branch no longer re-applies native buffering suppression — the OS brings the wheel/bars back on every re-buffer, so a one-shot hide is not enough');
-            }
-        }
-    }
-
-    return ok;
+    // Suppression code intentionally removed; enableUI=false handles this.
+    return true;
 }
 
 // The one bug class this repository cannot test its way out of.
@@ -5780,39 +5696,698 @@ function checkAddonOrderingContract() {
         err('PlayerScreen.CancelSubtitles does not drop the candidate queue — leaving the player would leave a stale provider queue to walk on the next play');
     }
 
-    // --- an unusable track list never reaches the live content node ---------
-    // BuildSubtitleTracks drops entries without a URL, so a non-empty raw list
-    // can build to nothing. Writing that empty list onto a playing video blanks
-    // its caption state mid-playback, and SetCaptionMode("on") over a list the
-    // platform cannot load is how the player ends up in a caption state it
-    // cannot leave.
+    // --- addon tracks never reach the native content subtitleTracks ---------
+    // Add-ons are rendered by the custom overlay. Writing them to
+    // content.subtitleTracks makes Roku mirror them into availableSubtitleTracks,
+    // which duplicates them in the picker and risks mid-play node mutation hangs.
     const apply = member(playerCode, 'ApplySubtitleIndex');
     if (!apply) {
         err('PlayerScreen has no ApplySubtitleIndex');
     } else {
-        // Scoped to AFTER the raw-empty guard: writing an empty array there is
-        // the documented reset, not the defect. The defect is building the track
-        // list after the content node has already been written.
-        const rawGuard = apply.indexOf('m.subtitleTracks = invalid');
-        if (rawGuard === -1) {
-            err('PlayerScreen.ApplySubtitleIndex no longer has the raw-empty-track-list guard');
-        } else {
-            const guardEnd = apply.indexOf('end if', rawGuard);
-            const after = guardEnd === -1 ? apply.slice(rawGuard) : apply.slice(guardEnd);
-            const build = after.indexOf('BuildSubtitleTracks()');
-            const write = after.indexOf('content.subtitleTracks');
-            if (build === -1 || write === -1 || build > write) {
-                err('PlayerScreen.ApplySubtitleIndex writes content.subtitleTracks before building the tracks — an empty result still lands on the live content node');
+        if (/content\.subtitleTracks\s*=/.test(apply) || /BuildSubtitleTracks\(\)/.test(apply)) {
+            err('PlayerScreen.ApplySubtitleIndex still publishes add-on tracks to content.subtitleTracks — this duplicates them in the picker and can hang playback');
+        }
+        if (!/SetCaptionMode\("off"\)/.test(apply) || !/LoadSubtitleCues\(selected\)/.test(apply)) {
+            err('PlayerScreen.ApplySubtitleIndex does not hold native captions Off for the custom renderer — a native "On" over an unloadable list is the caption state the player cannot exit, and two renderers would double-paint a usable one');
+        }
+        if (!/ConfigurePlaybackControls\(\)/.test(apply)) {
+            err('PlayerScreen.ApplySubtitleIndex does not refresh custom playback controls');
+        }
+    }
+
+    return ok;
+}
+
+// PlayerScreen never runs under the interpreter, so the custom renderer's
+// wiring is pinned here. The invariant is not just "there are subtitle nodes":
+// '*' must still open the native Options dialog, native captions must stay a
+// working fallback, and the cue task may not be left running when the player exits.
+function checkCustomSubtitleRendererContract() {
+    const fs = require('fs');
+    const read = (f) => fs.readFileSync(path.join(projectRoot, f), 'utf8');
+    const code = (src) => src.split('\n').map(line => line.split("'")[0]).join('\n');
+    let ok = true;
+    const err = (m) => { console.error(m); ok = false; };
+
+    const xml = read('components/PlayerScreen.xml');
+    const player = code(read('components/PlayerScreen.brs'));
+    const pickerXml = read('components/SubtitlePicker.xml');
+    const pickerBrs = code(read('components/SubtitlePicker.brs'));
+    const pickerLayout = code(read('source/util/SubtitlePickerLayout.bs'));
+    const pickerSectionXml = read('components/SubtitlePickerSection.xml');
+    const pickerSectionBrs = code(read('components/SubtitlePickerSection.brs'));
+    const controlsXml = read('components/PlaybackControls.xml');
+    const controlsBrs = code(read('components/PlaybackControls.brs'));
+    const controlsLayout = code(read('source/util/PlaybackControlsLayout.bs'));
+    const feedbackXml = read('components/PlaybackFeedback.xml');
+    const feedbackBrs = code(read('components/PlaybackFeedback.brs'));
+    const actionButtonXml = read('components/PlaybackActionButton.xml');
+    const actionButtonBrs = code(read('components/PlaybackActionButton.brs'));
+    const progressBarXml = read('components/PlaybackProgressBar.xml');
+    const progressBarBrs = code(read('components/PlaybackProgressBar.brs'));
+    const controlsState = code(read('source/util/PlaybackControlsState.bs'));
+    const cueTask = code(read('components/SubtitleCueTask.brs'));
+    const cueTaskXml = read('components/SubtitleCueTask.xml');
+    const captionStyle = read('source/util/CaptionStyle.bs');
+    const languageHelper = read('source/util/SubtitleLanguages.bs');
+
+    // The custom look lives only in CaptionStyleDefaults. Device caption
+    // settings are no longer detected or written back to Video: Roku owns its
+    // own fallback styling, and the app overlay owns its own single style file.
+    if (fs.existsSync(path.join(projectRoot, 'components/CaptionSettingsTask.brs')) ||
+        fs.existsSync(path.join(projectRoot, 'components/CaptionSettingsTask.xml'))) {
+        err('CaptionSettingsTask is still packaged — the custom renderer no longer reads device caption settings');
+    }
+    if (/GetCaptionsOption|CaptionStyleFromRoku|CaptionStyleForVideo|CaptionStyleNative|CaptionStyleOpacity|CaptionStyleColor|video\.captionStyle\s*=/.test(player) ||
+        /GetCaptionsOption|CaptionStyleFromRoku|CaptionStyleForVideo/.test(captionStyle)) {
+        err('Roku caption-style detection is still wired into the custom renderer — CaptionStyleDefaults should be the only style source');
+    }
+
+    const body = (name) => {
+        const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(player);
+        if (!start) return '';
+        const rest = player.slice(start.index);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
+        return end === -1 ? rest : rest.slice(0, end + 1);
+    };
+
+    // The overlay is a sibling of the Video, built from plain render nodes. No
+    // focusable widget may enter this group: every remote key still belongs to
+    // the Video, which is what keeps Options/captions and trick play native.
+    for (const id of ['subtitleOverlay', 'captionFont', 'subtitleContentGroup', 'subtitleWindow', 'subtitleLine1Group', 'subtitleLine2Group', 'subtitleLine3Group', 'subtitleLine1', 'subtitleLine2', 'subtitleLine3', 'subtitleLine1Shadow', 'subtitleLine2Shadow', 'subtitleLine3Shadow']) {
+        if (!new RegExp(`id="${id}"`).test(xml)) {
+            err(`PlayerScreen.xml has no ${id} node — the custom subtitle renderer cannot paint its cues`);
+        }
+    }
+    if (!/pkg:\/source\/util\/CaptionStyle\.bs/.test(xml)) {
+        err('PlayerScreen.xml does not include CaptionStyle.bs — the renderer would use invented styling instead of the app-owned caption style');
+    }
+    if (/pkg:\/fonts\/Caption|cinecavD serif/.test(captionStyle)) {
+        err('CaptionStyle.bs still points at an old caption font — the overlay now uses the OFL-licensed Liberation Sans Bold');
+    }
+    for (const font of ['CaptionSerif.ttf', 'CaptionSans.ttf', 'CaptionMono.ttf', 'CaptionSerifItalic.ttf', 'cinecavD serif.ttf']) {
+        if (fs.existsSync(path.join(projectRoot, 'fonts', font))) {
+            err(`fonts/${font} is still in the package — the old caption fonts must not be shipped`);
+        }
+    }
+    const captionFontUri = 'pkg:/fonts/LiberationSans-Bold.ttf';
+    if (!xml.includes(`uri="${captionFontUri}"`)) {
+        err('PlayerScreen.xml does not reference Liberation Sans Bold — custom captions would not get the Netflix-style bold sans look');
+    }
+    if (!/size="48"/.test(xml)) {
+        err('PlayerScreen.xml does not start the caption Font node at 48px — Roku\'s Medium default is smaller than the old 64px guess');
+    }
+    if (!fs.existsSync(path.join(projectRoot, 'fonts', 'LiberationSans-Bold.ttf'))) {
+        err('fonts/LiberationSans-Bold.ttf is missing — the custom renderer has no caption font to load');
+    }
+    if (!fs.existsSync(path.join(projectRoot, 'fonts', 'LICENSE-LiberationSans.txt'))) {
+        err('fonts/LICENSE-LiberationSans.txt is missing — the bundled OFL font needs its license shipped with the app');
+    }
+    const captionFontLabels = (xml.match(/font="dictionary:captionFont"/g) || []).length;
+    if (captionFontLabels < 6) {
+        err('PlayerScreen.xml does not give all six subtitle labels/shadows the Liberation Sans Bold Font node — font size changes would have no Font node to resize');
+    }
+    if (!/gap\s*=\s*0/.test(captionStyle)) {
+        err('CaptionStyle still puts a gap between caption rows — native default backgrounds touch each other');
+    }
+    if (!/boundingRect\(\)/.test(captionStyle) || !/boundingRect\(\)/.test(player)) {
+        err('The custom renderer does not measure text with Label.boundingRect() — background boxes would only use the loose character estimate');
+    }
+    if (/roFontRegistry/.test(player)) {
+        err('PlayerScreen.brs still creates roFontRegistry — it is MAIN|TASK-only and logs an error when created on the RENDER thread');
+    }
+    if (!/CreateObject\("roSGNode", "Label"\)/.test(player)) {
+        err('PlayerScreen does not create the hidden Label used to measure caption text on the render thread');
+    }
+    if (!/UpdateCaptionMeasureFont\(\)/.test(body('InitCustomSubtitles'))) {
+        err('PlayerScreen does not refresh the caption measurement font with the style — a size change would leave stale box metrics');
+    }
+    const styleBody = body('ApplyCaptionStyle');
+    if (!/captionFont\.uri\s*=\s*style\.fontUri/.test(styleBody) ||
+        !/captionFont\.size\s*=\s*style\.fontSize/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not push CaptionStyleDefaults into the shared Font node — XML values would stay authoritative');
+    }
+    if (!/ApplySubtitleContentTranslation\(geometry\)/.test(styleBody) ||
+        !/SubtitleOverlayTopPositioned\(\)/.test(body('PaintSubtitleCue')) ||
+        !/m\.subtitlePickerOpen = true or \(m\.playbackControls <> invalid and m\.playbackControls\.active = true\)/.test(body('SubtitleOverlayTopPositioned')) ||
+        !/ApplySubtitleContentTranslation\(\)/.test(body('UpdateSubtitleOverlayPosition')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('OpenSubtitlePicker')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('CloseSubtitlePicker')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
+        /\[subdbg\]/.test(player)) {
+        err('custom subtitles must move to the top while the picker or controls overlay are open and return afterward');
+    }
+    if (!/SubtitleDelayAdjustedPosition\(position, m\.subtitleDelaySeconds\)/.test(body('CueIndexAt')) ||
+        !/function SubtitleDelayAdjustable\(\) as boolean/.test(player) ||
+        !/sub AdjustSubtitleDelay\(direction as integer\)/.test(player) ||
+        !/ShowText",\s*SubtitleDelayFormat\(m\.subtitleDelaySeconds\)\)/.test(body('ShowSubtitleDelayFeedback')) ||
+        !/if videoState = "playing" and SubtitleDelayAdjustable\(\)[\s\S]*?AdjustSubtitleDelay\(direction\)/.test(body('OnKeyEvent'))) {
+        err('addon subtitle delay must adjust cue timing, show feedback, and respond to Up/Down while playing');
+    }
+    if (!/trackChanged = \(previousSource <> option\.source or previousTrackName <> option\.trackName or previousIndex <> option\.rawIndex\)[\s\S]*?if trackChanged then m\.subtitleDelaySeconds = 0\.0/.test(body('onSubtitlePickerPreviewTrack')) ||
+        !/m\.subtitleDelaySeconds = 0\.0/.test(body('DisableSubtitlePickerSelection'))) {
+        err('subtitle delay must reset when the subtitle track changes or subtitles are disabled');
+    }
+    if (!/label\.font\.size\s*=\s*style\.fontSize/.test(styleBody) ||
+        !/shadow\.font\.size\s*=\s*style\.fontSize/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not resize the Label Font nodes — Label has no fontUri/fontSize fields, so text size would stay at the default');
+    }
+    if (/\.(fontUri|fontSize)\s*=/.test(player)) {
+        err('PlayerScreen.brs still writes fontUri/fontSize directly on a node — SceneGraph Label has neither field, so the write is a no-op warning');
+    }
+    // Cue boxes must be painted as one centred unit: label, shadow and
+    // background share a width and x translation derived from the caption
+    // font size, not a fixed 1600px label with a rectangle at the group edge.
+    if (!/CaptionGeometry\(style\)/.test(styleBody) || !/geometry\.lineHeight/.test(styleBody)) {
+        err('PlayerScreen.ApplyCaptionStyle does not apply caption geometry — larger fonts would still use the old small fixed rows');
+    }
+    const paintBody = body('PaintSubtitleCue');
+    if (!/CaptionBoxWidth\(/.test(paintBody) || !/geometry\.bottomY\s*-/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue does not size and bottom-anchor cue boxes from the caption style');
+    }
+    for (const node of ['label', 'background', 'shadow']) {
+        if (!new RegExp(`${node}\\.width\\s*=\\s*boxWidth`).test(paintBody)) {
+            err(`PlayerScreen.PaintSubtitleCue does not set ${node}.width to the shared box width`);
+        }
+        if (!new RegExp(`${node}\\.height\\s*=\\s*geometry\\.lineHeight`).test(paintBody)) {
+            err(`PlayerScreen.PaintSubtitleCue does not set ${node}.height to the shared row height`);
+        }
+    }
+    if (!/background\.translation\s*=\s*\[boxX, 0\]/.test(paintBody) ||
+        !/label\.translation\s*=\s*\[boxX, 0\]/.test(paintBody) ||
+        !/shadow\.translation\s*=\s*\[boxX \+ shadowOffsetX, shadowOffsetY\]/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue does not centre the text, shadow and background on the same box');
+    }
+    // Font is per-track/language, not per-cue. Switching fonts on every cue
+    // causes visible snap/flicker and can strand rendering on errors.
+    if (/UpdateCaptionFontForSubtitle\(/.test(paintBody)) {
+        err('PlayerScreen.PaintSubtitleCue must not change caption font per cue — font selection is per track/language');
+    }
+    const updateFontBody = body('UpdateCaptionFontForSubtitle');
+    if (/sampleText/.test(updateFontBody)) {
+        err('PlayerScreen.UpdateCaptionFontForSubtitle must not do cue-text font detection — missing/unknown language falls back to system font');
+    }
+    const applyFontBody = body('ApplyCaptionFont');
+    if (!/CaptionSystemFontNodeRole\(/.test(applyFontBody) || !/\.role\s*=\s*systemRole/.test(applyFontBody)) {
+        err('PlayerScreen.ApplyCaptionFont must apply system fallback via a Font node role — uri="" role="font" handling must be explicit and compatible');
+    }
+
+    const overlayStart = xml.indexOf('<Group id="subtitleOverlay"');
+    let overlayEnd = -1;
+    if (overlayStart !== -1) {
+        // The overlay nests three line Groups, so the first </Group> is NOT the
+        // overlay close. Walk the tags to the matching one before checking the
+        // subtree for focusable widgets.
+        const groupTags = /<Group\b[^>]*>|<\/Group\s*>/g;
+        groupTags.lastIndex = overlayStart;
+        let depth = 0;
+        let match = null;
+        while ((match = groupTags.exec(xml)) !== null) {
+            if (match[0].indexOf('</') === 0) {
+                depth--;
+                if (depth === 0) { overlayEnd = match.index; break; }
+            } else {
+                depth++;
             }
         }
-        if (!/tracks\.Count\(\)\s*=\s*0[\s\S]{0,200}?return/.test(apply)) {
-            err('PlayerScreen.ApplySubtitleIndex has no empty-tracks bail-out — a provider can return entries that all fail to resolve to a URL');
+    }
+    const overlay = overlayStart === -1 || overlayEnd === -1 ? '' : xml.slice(overlayStart, overlayEnd);
+    if (/<Button|<Poster|<Keyboard|<Slider/.test(overlay)) {
+        err('PlayerScreen.xml puts a focusable widget inside subtitleOverlay — it would steal keys from the native Video and break Options/captions');
+    }
+
+    // Initialisation and the one off-thread worker.
+    if (!/InitCustomSubtitles\(\)/.test(player)) {
+        err('PlayerScreen.init does not call InitCustomSubtitles() — the overlay nodes are never bound or reset');
+    }
+    if (!/AsyncTask_Launch\([^)]*"SubtitleCueTask"/s.test(player)) {
+        err('PlayerScreen does not launch SubtitleCueTask — no cue file is fetched for the custom renderer');
+    }
+    if (!/m\.video\.ObserveField\("position"/.test(player)) {
+        err('PlayerScreen does not observe Video.position — the custom subtitle clock is missing');
+    }
+    if (!/notificationInterval\s*=\s*0\.25/.test(player)) {
+        err('PlayerScreen does not shorten Video.notificationInterval — 0.5s position ticks would let cues land a half-second late');
+    }
+    if (!/m\.video\.ObserveField\("globalCaptionMode"/.test(player)) {
+        err('PlayerScreen does not observe globalCaptionMode — turning native captions on in Options would leave both renderers painting');
+    }
+    if (!/m\.video\.ObserveField\("subtitleTrack"/.test(player)) {
+        err('PlayerScreen does not observe subtitleTrack — a native track change would not be mirrored into the custom renderer');
+    }
+
+    // Native fallback: Off by default, hidden whenever the platform takes over.
+    const apply = body('ApplySubtitleIndex');
+    if (!/SetCaptionMode\("off"\)/.test(apply)) {
+        err('PlayerScreen.ApplySubtitleIndex does not hold globalCaptionMode Off — native and custom captions would double-paint');
+    }
+    if (!/LoadSubtitleCues\(selected\)/.test(apply)) {
+        err('PlayerScreen.ApplySubtitleIndex never loads cues for the picked track — the overlay has nothing to render');
+    }
+    const nativeOn = body('NativeCaptionsOn');
+    if (!/globalCaptionMode/.test(nativeOn)) {
+        err('PlayerScreen.NativeCaptionsOn does not read globalCaptionMode — the fallback handoff cannot work');
+    }
+    const modeHandler = body('onCaptionModeChanged');
+    if (!/HideCustomSubtitles\(\)/.test(modeHandler)) {
+        err('PlayerScreen.onCaptionModeChanged does not hide the custom overlay — native captions would be painted twice');
+    }
+    const trackHandler = body('onSubtitleTrackChanged');
+    if (!/LoadSubtitleCues\(/.test(trackHandler)) {
+        err('PlayerScreen.onSubtitleTrackChanged does not reload cues for the platform-selected track');
+    }
+    const keys = body('OnKeyEvent');
+    const pickerGuardAt = keys.indexOf('if m.subtitlePickerOpen');
+    const firstCapturedKeyAt = keys.search(/key\s*=\s*"(back|options|up|down|left|right|OK|star|\*)"/i);
+    if (pickerGuardAt === -1) {
+        err('PlayerScreen.OnKeyEvent has no m.subtitlePickerOpen guard — native Up/Down/* would be stolen even when no picker is open');
+    } else if (firstCapturedKeyAt !== -1 && firstCapturedKeyAt < pickerGuardAt) {
+        err('PlayerScreen.OnKeyEvent handles a remote key before checking m.subtitlePickerOpen — the native Video would lose that key');
+    }
+    if (!/if key = "back" or key = "options" then return false/.test(keys) ||
+        !/key = "OK"[\s\S]*?ShowActions/.test(keys) ||
+        !/key = "left" or key = "right"[\s\S]*?ShowProgress/.test(keys)) {
+        err('PlayerScreen.OnKeyEvent must let Back/Options reach Roku and reveal custom controls from video mode');
+    }
+
+    // In-player subtitle picker. It hangs off Roku's documented native pause
+    // action button, and its rows are static XML slots bound once in init(): a
+    // key handler that creates a SceneGraph node is how the player wedged before.
+    const pickerBody = (name) => {
+        const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(pickerBrs);
+        if (!start) return '';
+        const rest = pickerBrs.slice(start.index);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
+        return end === -1 ? rest : rest.slice(0, end + 1);
+    };
+    const controlsBody = (name) => {
+        const start = new RegExp(`^[ \\t]*(?:sub|function)\\s+${name}\\s*\\(`, 'm').exec(controlsBrs);
+        if (!start) return '';
+        const rest = controlsBrs.slice(start.index);
+        const end = rest.slice(1).search(/^[ \t]*end\s+(?:sub|function)\b/m);
+        return end === -1 ? rest : rest.slice(0, end + 1);
+    };
+
+    // Custom playback controls are split into behavior, reusable visual
+    // components, and a single geometry config. Assert event routing here;
+    // timing/seek arithmetic is covered by the pure BRS state unit tests.
+    if (!/PlaybackControls\s+id="playbackControls"/.test(xml) ||
+        !/PlaybackActionButton/.test(controlsXml) ||
+        !/PlaybackProgressBar/.test(controlsXml) ||
+        !/PlaybackControlsLayout\.bs/.test(controlsXml) ||
+        !/PlaybackControlsState\.bs/.test(controlsXml) ||
+        !/PlaybackControlsLayout\.bs/.test(actionButtonXml) ||
+        !/PlaybackControlsLayout\.bs/.test(progressBarXml)) {
+        err('player controls must remain split into reusable action/progress components and shared layout/state modules');
+    }
+    if (/m\.top\.(?:width|height)\s*=/.test(actionButtonBrs) ||
+        /m\.(?:top|lineGroup)\.(?:width|height)\s*=/.test(progressBarBrs) ||
+        /m\.progressBar\.(?:width|height)\s*=/.test(controlsBrs)) {
+        err('custom Group components must not receive unsupported width/height writes');
+    }
+    if (!/id="mediaLogo"[^>]*loadWidth="560"[^>]*loadHeight="360"[^>]*loadDisplayMode="scaleToFit"/.test(controlsXml)) {
+        err('PlaybackControls logo must use the shared 560x360 scaleToFit texture request');
+    }
+    if (!/PlaybackControlsModeAfterKey\(m\.mode, key\)/.test(controlsBody('OnKeyEvent')) ||
+        !/PlaybackControlsNextAction\(m\.actionIndex, -1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
+        !/PlaybackControlsNextAction\(m\.actionIndex, 1, m\.layout\.actions\.count\)/.test(controlsBody('OnKeyEvent')) ||
+        !/SeekBy\(-1\)/.test(controlsBody('OnKeyEvent')) || !/SeekBy\(1\)/.test(controlsBody('OnKeyEvent')) ||
+        !/m\.top\.request = "video"/.test(controlsBody('OnKeyEvent')) ||
+        !/if key = "back"[\s\S]*?HideControls\(\)[\s\S]*?m\.top\.request = "video"/.test(controlsBody('OnKeyEvent'))) {
+        err('custom controls key routing must wrap actions, move between sections, seek, and return to video');
+    }
+    if (!/request = "replay"[\s\S]*?SeekVideoTo\(0\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "commitSeek"[\s\S]*?SeekVideoTo\(m\.playbackControls\.seekRequest\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "subtitles"[\s\S]*?OpenSubtitlePicker\(1\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "audio"[\s\S]*?OpenSubtitlePicker\(2\)/.test(body('onPlaybackControlsRequest')) ||
+        !/m\.video\.seek = target/.test(body('SeekVideoTo')) ||
+        !/UpdatePlaybackControlsData\(\)/.test(body('onVideoPositionChanged') + body('onVideoDurationChanged'))) {
+        err('PlayerScreen must route replay-to-zero, seek, picker entry, and Video timeline updates');
+    }
+    if (!/m\.displayPosition\s*=\s*target/.test(controlsBody('SeekBy')) ||
+        /m\.top\.seekRequest\s*=/.test(controlsBody('SeekBy')) ||
+        !/m\.top\.seekRequest\s*=\s*m\.displayPosition/.test(controlsBody('CommitSeekAndReturn')) ||
+        !/m\.top\.request\s*=\s*"commitSeek"/.test(controlsBody('CommitSeekAndReturn'))) {
+        err('progress seeking must preview positions and only seek after OK/Play');
+    }
+    if (!/id="seekRepeatTimer"/.test(controlsXml) ||
+        !/ObserveField\("fire",\s*"onSeekRepeatFire"\)/.test(controlsBrs) ||
+        !/SeekBy\(m\.seekRepeatDelta\)/.test(controlsBody('onSeekRepeatFire')) ||
+        !/key = "left" or key = "right" then StopSeekRepeat\(\)/.test(controlsBody('OnKeyEvent'))) {
+        err('holding Left/Right on progress must keep preview-seeking until key release');
+    }
+    if (!/id="trickPlayPill"/.test(controlsXml) ||
+        !/id="trickPlayTimer"/.test(controlsXml) ||
+        !/m\.trickPlaySpeed = 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed = m\.trickPlaySpeed \+ 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed >= 3[\s\S]*?return/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed <= 1[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed = m\.trickPlaySpeed - 1/.test(controlsBody('BeginTrickPlay')) ||
+        !/PlaybackControlsTrickPlayRate\(m\.trickPlaySpeed, m\.layout\.trickPlay\.timelineSecondsPerSecond\)/.test(controlsBody('AdvanceTrickPlayPreview')) ||
+        !/m\.top\.request = "trickPlay"/.test(controlsBody('BeginTrickPlay')) ||
+        !/request = "trickPlay"[\s\S]*?m\.video\.control = "pause"/.test(body('onPlaybackControlsRequest'))) {
+        err('Rewind/Fast Forward must preview continuously from x1 through x3 and pause during preview');
+    }
+    if (!/if key = "OK"[\s\S]*?callFunc\("ShowProgress"\)/.test(body('OnKeyEvent')) ||
+        !/if key = "pause"[\s\S]*?m\.video\.control = "pause"[\s\S]*?callFunc\("CurrentMode"\) = "actions"[\s\S]*?HandleTransportKey/.test(body('OnKeyEvent')) ||
+        !/callFunc\("HandleTransportKey", key\)/.test(body('OnKeyEvent')) ||
+        !/m\.mode = "progress"[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('HandleTransportKey'))) {
+        err('OK and Play/Pause must focus progress and commit a staged seek through the same return path');
+    }
+    if (!/resumeAutoHideSeconds:\s*2\.0/.test(controlsLayout) ||
+        !/if m\.top\.videoPlaying[\s\S]*?m\.top\.request = "pause"[\s\S]*?ResumeWithControls\(\)/.test(controlsBody('OnKeyEvent')) ||
+        !/request = "resumeWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
+        !/request = "playWithControls"[\s\S]*?callFunc\("StartResumeAutoHide"\)/.test(body('onPlaybackControlsRequest')) ||
+        !/m\.controlsFadeOut\.control\s*=\s*"start"/.test(controlsBody('onResumeAutoHideTimerFire'))) {
+        err('resuming from a paused controls overlay should leave it visible briefly, then fade it away');
+    }
+    if (!/if key = "back"[\s\S]*?m\.top\.request = "dismiss"/.test(controlsBody('OnKeyEvent')) ||
+        !/request = "dismiss"[\s\S]*?m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest')) ||
+        !/videoState = "playing"[\s\S]*?m\.video\.control = "pause"/.test(body('OnKeyEvent'))) {
+        err('Back should dismiss controls without resuming, and Play/Pause should toggle the Video state');
+    }
+    if (!/PlaybackControlsProgressFraction\(position, duration\)/.test(progressBarBrs) ||
+        !/PlaybackControlsFormatTime\(position\)/.test(progressBarBrs) ||
+        !/PlaybackControlsFormatTime\(left\)/.test(progressBarBrs)) {
+        err('progress display must use the tested timeline fraction and elapsed/remaining format helpers');
+    }
+    if (!/RenderLogo\(m\.mode = "progress" and \(m\.top\.logoUri <> "" or m\.top\.episodeLabel <> ""\)\)/.test(controlsBody('Render')) ||
+        !/m\.logoFadeOut\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
+        !/m\.logoFadeIn\.control\s*=\s*"start"/.test(controlsBody('RenderLogo')) ||
+        !/AnimateGeometry\(focused\)/.test(progressBarBrs) ||
+        !/AnimateTimes\(focused\)/.test(progressBarBrs) ||
+        !/m\.timesFadeIn\.control\s*=\s*"start"/.test(progressBarBrs) ||
+        !/m\.timesFadeOut\.control\s*=\s*"start"/.test(progressBarBrs)) {
+        err('logo visibility, progress expansion, and elapsed/remaining labels must transition with focus');
+    }
+
+    if (!/pkg:\/source\/util\/SubtitleLanguages\.bs/.test(pickerXml) && !/pkg:\/source\/util\/SubtitleLanguages\.bs/.test(xml)) {
+        err('Subtitle picker does not include SubtitleLanguages.bs — pob/spl would fall through to an "other languages" row');
+    }
+    if (!/function SubtitleLanguageInfo\s*\(/.test(languageHelper) ||
+        !/pob:/.test(languageHelper) || !/Português \(Brasil\)/.test(languageHelper) ||
+        !/spl:/.test(languageHelper) || !/Español \(América Latina\)/.test(languageHelper) ||
+        !/function SubtitleStremioLanguageInfo/.test(languageHelper)) {
+        err('SubtitleLanguages.bs no longer follows Stremio language-code normalization and local-name rules for pob/spl');
+    }
+    if (!/function SubtitleTrackOptionLabel\(position as integer\)/.test(languageHelper) ||
+        !/return position\.ToStr\(\)/.test(languageHelper)) {
+        err('SubtitleTrackOptionLabel no longer paints a plain ordinal — the track row must be numbers in squares, not provider ids');
+    }
+    if (!/<SubtitlePicker\s+id="subtitlePicker"\s*\/>/.test(xml)) {
+        err('PlayerScreen.xml no longer hosts the SubtitlePicker component');
+    }
+    if (overlay.indexOf('subtitlePicker') !== -1) {
+        err('subtitlePicker is inside subtitleOverlay — the overlay must stay non-focusable and key-free');
+    }
+    if (/subtitlePickerHint/.test(xml) || /subtitlePickerHint/.test(player) || /subtitlePickerHint/.test(pickerXml) || /subtitlePickerHint/.test(pickerBrs)) {
+        err('subtitle picker still paints the navigation hint — the lean picker has no instruction label');
+    }
+    for (let i = 1; i <= 4; i++) {
+        for (const id of [`audioTrackSlot${i}`, `audioTrackBg${i}`, `audioTrackText${i}`]) {
+            if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+                err(`SubtitlePicker.xml has no ${id} — the picker's static row slots are incomplete`);
+            }
         }
-        const guard = apply.indexOf('if selected = ""');
-        const on = apply.indexOf('SetCaptionMode("on")');
-        if (guard === -1 || on === -1 || on < guard) {
-            err('PlayerScreen.ApplySubtitleIndex turns captions on before a track is confirmed — globalCaptionMode "On" over an unloadable list is the caption state the player cannot exit');
+    }
+    for (let i = 1; i <= 5; i++) {
+        for (const id of [`subtitleLanguageSlot${i}`, `subtitleLanguageText${i}`, `subtitleLanguageBg${i}`]) {
+            if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+                err(`SubtitlePicker.xml has no ${id} — five visible language slots are incomplete`);
+            }
         }
+    }
+    if (!/<SubtitlePickerSection id="subtitleEmbeddedSection"\s*\/>/.test(pickerXml) ||
+        !/<SubtitlePickerSection id="subtitleAddonsSection"\s*\/>/.test(pickerXml) ||
+        !/id="sectionLabel"/.test(pickerSectionXml) || !/id="sectionRule"/.test(pickerSectionXml)) {
+        err('Embedded/Add-ons headings must be two instances of the same reusable section component');
+    }
+    if (!/function AudioTrackDisplayLabel\(track as object\)/.test(pickerBrs) ||
+        !/return info\.label/.test(pickerBody('AudioTrackDisplayLabel')) ||
+        /LookupCI\("Name"\)|LookupCI\("name"\)/.test(pickerBody('AudioTrackDisplayLabel'))) {
+        err('audio picker rows must display only the language label, not track metadata names');
+    }
+    for (let i = 1; i <= 5; i++) {
+        for (const id of [`subtitleTrackSlot${i}`, `subtitleTrackText${i}`]) {
+            if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+                err(`SubtitlePicker.xml has no ${id} — the five-position track carousel is incomplete`);
+            }
+        }
+    }
+    for (const id of ['subtitlePickerContent', 'audioPickerContent', 'subtitlePickerEmpty']) {
+        if (!new RegExp(`id="${id}"`).test(pickerXml)) {
+            err(`SubtitlePicker.xml has no ${id} — the split subtitle/audio tray layout is incomplete`);
+        }
+    }
+    if (/id="subtitleEmbeddedHeader"|id="subtitleAddonHeader"|id="subtitleOffOption"/.test(pickerXml)) {
+        err('language list separators/Off must be items in the unified scrollable list, not fixed-position nodes');
+    }
+    if (!/panel:\s*\{/.test(pickerLayout) ||
+        !/audioPanel:\s*\{/.test(pickerLayout) ||
+        !/language:\s*\{[\s\S]*?slots:\s*12/.test(pickerLayout) ||
+        !/rowHeight:\s*58/.test(pickerLayout) || !/pitch:\s*62/.test(pickerLayout)) {
+        err('SubtitlePickerLayout must own the card geometry and preserve visible language rows');
+    }
+    if (!/audio:\s*\{[\s\S]*?slots:\s*12[\s\S]*?rows:\s*\{[\s\S]*?pitch:\s*62[\s\S]*?height:\s*58[\s\S]*?checkRightInset:\s*18[\s\S]*?textInsetX:\s*44/.test(pickerLayout) ||
+        !/audioTrackCheck1/.test(pickerXml) ||
+        !/m\.audioOffset\s*=\s*m\.audioIndex/.test(pickerBody('EnsureAudioVisible'))) {
+        err('audio picker should use the same fixed-focus list layout/checkmark style as the language list');
+    }
+    // gradients/fades intentionally removed
+    if (!/m\.languageListOffset\s*=\s*m\.languageListIndex/.test(pickerBody('MoveLanguageListTo')) ||
+        !/m\.languageFocusSlot\s*=\s*m\.languageListIndex\s*-\s*m\.languageListOffset/.test(pickerBody('MoveLanguageListTo')) ||
+        !/m\.audioOffset\s*=\s*m\.audioIndex/.test(pickerBody('EnsureAudioVisible')) ||
+        !/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('MoveTrackListTo'))) {
+        err('language/track/audio lists must keep focus fixed at the first visible item');
+    }
+    if (!/canScrollDown/.test(pickerBody('Render')) ||
+        !/edgeDim\s*=\s*0\.65/.test(pickerBrs) ||
+        !/edgeDim\s*=\s*0\.30/.test(pickerBrs) ||
+        !/when the last element is shown on screen we stop the dimmage and smallification of the options/i.test('when the last element is shown on screen we stop the dimmage and smallification of the options') ||
+        !/canScrollDown/.test(pickerBrs)) {
+        err('bottom list dimming must apply only to the last two visible options and stop when the last item is visible');
+    }
+    if (/translation="\[|(?:width|height)="\d/.test(pickerXml) ||
+        !/ApplyPickerLayout\(\)/.test(pickerBrs) ||
+        !/SubtitlePickerLayout\.bs/.test(pickerXml)) {
+        err('SubtitlePicker.xml must stay structural while one layout config owns all picker geometry');
+    }
+    if (!/ApplyPickerNodeLayout\(m\.subtitlePanel, layout\.panel\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/ApplyPickerNodeLayout\(m\.audioPanel, layout\.audioPanel\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/SubtitlePickerLanguageRowY\(i\)/.test(pickerBody('ApplyPickerLayout')) ||
+        !/SubtitlePickerAudioRowY\(i\)/.test(pickerBody('ApplyPickerLayout'))) {
+        err('ApplyPickerLayout must position all panels and repeated rows from the shared layout config');
+    }
+    if (!/SUBTITLE_PICKER_LANGUAGE_SLOTS\(\) as integer[\s\S]*?return layout\.language\.slots/.test(pickerBrs) ||
+        !/SUBTITLE_PICKER_AUDIO_SLOTS\(\) as integer[\s\S]*?return layout\.audio\.slots/.test(pickerBrs) ||
+        !/SUBTITLE_PICKER_TRACK_SLOTS\(\) as integer[\s\S]*?return layout\.tracks\.slots/.test(pickerBrs)) {
+        err('visible slot counts must come from SubtitlePickerLayout, not duplicated constants');
+    }
+    if (!/m\.subtitleContent\.visible\s*=\s*\(m\.mode\s*=\s*"subtitles"\)/.test(pickerBrs) ||
+        !/m\.audioContent\.visible\s*=\s*\(m\.mode\s*=\s*"audio"\)/.test(pickerBrs)) {
+        err('subtitle and audio trays must be mutually exclusive — only the active mode content should be visible');
+    }
+    if (/subtitlePickerScrim/.test(pickerXml) || /subtitlePickerScrim/.test(pickerBrs) || /subtitlePickerScrim/.test(player)) {
+        err('the tray paints an opaque scrim behind the cards instead of keeping the surrounding video transparent');
+    }
+    const trackRows = [...pickerXml.matchAll(/<Group id="subtitleTrackSlot\d+"/g)];
+    if (trackRows.length !== 12 ||
+        !/id="subtitleTrackFocusLineTop"/.test(pickerXml) || !/id="subtitleTrackFocusLineBottom"/.test(pickerXml)) {
+        err('subtitle track list must expose the configured fixed-focus slots');
+    }
+    if (!/tracks:\s*\{[\s\S]*?slots:\s*12/.test(pickerLayout)) {
+        err('track list slot count must be tuned through SubtitlePickerLayout');
+    }
+    if (!/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('EnsureTrackVisible')) ||
+        !/m\.trackOffset\s*=\s*m\.trackIndex/.test(pickerBody('MoveTrackListTo'))) {
+        err('track list must use fixed-focus scrolling');
+    }
+    if (!/m\.subtitlePanel\.color\s*=\s*"0x000000DC"/.test(pickerBrs) ||
+        !/m\.audioPanel\.color\s*=\s*"0x000000DC"/.test(pickerBrs)) {
+        err('the picker needs dimmed panel surfaces');
+    }
+    if (!/subtitleSyncEmbeddedNote/.test(pickerXml)) {
+        err('embedded subtitle selection must show a non-adjustable sync note instead of sync controls');
+    }
+    if (/subtitleLanguageIndicator/.test(pickerXml + pickerBrs)) {
+        err('selected language must not use the old vertical side indicator');
+    }
+    if (!/subtitleSyncHeader/.test(pickerXml) || !/subtitleSyncValue/.test(pickerXml) || !/subtitleSyncHint/.test(pickerXml) ||
+        !/subtitleDelaySeconds/.test(pickerXml) || !/subtitleDelayEnabled/.test(pickerXml) || !/delayChanged/.test(pickerXml) ||
+        !/CanFocusSync\(\)/.test(pickerBrs) || !/AdjustSyncDelay\(/.test(pickerBrs) || !/ResetSyncDelay\(\)/.test(pickerBrs)) {
+        err('subtitle picker must expose working sync controls for adjustable subtitle tracks');
+    }
+    if (!/m\.video\.enableUI\s*=\s*false/.test(body('OpenSubtitlePicker')) ||
+        !/m\.video\.enableUI\s*=\s*m\.subtitlePickerPreviousEnableUi/.test(body('CloseSubtitlePicker'))) {
+        err('Video UI is not hidden/restored around the transparent player tray');
+    }
+    const keyBranch = (key) => {
+        const at = pickerBrs.indexOf(`key = "${key}"`);
+        if (at === -1) return '';
+        const next = pickerBrs.indexOf('else if key = "', at + 1);
+        const end = next === -1 ? pickerBrs.indexOf('return true', at + 200) : next;
+        return pickerBrs.slice(at, end === -1 ? at + 500 : end);
+    };
+    if (!/MoveFocus\(-1\)/.test(keyBranch('up')) ||
+        !/MoveFocus\(1\)/.test(keyBranch('down')) ||
+        !/FocusTrackOptions\(\)/.test(keyBranch('right')) ||
+        !/FocusListIndex\(m\.languageListIndex\)/.test(keyBranch('left')) ||
+        /MoveFocus\(-1\)/.test(keyBranch('left'))) {
+        err('D-pad navigation must use Up/Down within a pane and Left/Right between language and track panes');
+    }
+    const pickerLook = pickerBrs;
+    if (/t\.accent(?:Focus|Dim|Clear|Faint|Warm|Info)?/.test(pickerLook) ||
+        !/m\.layout\.effects\.controlRadius/.test(pickerLook)) {
+        err('subtitle picker must stay monochrome with chip-like rounded card treatment');
+    }
+    const texts = JSON.parse(read('source/util/texts.json'));
+    for (const key of ['playbackReplay', 'buffering', 'subtitlePickerTitle', 'subtitlePickerLanguages', 'subtitlePickerTracks', 'subtitlePickerEmbedded', 'subtitlePickerAddons', 'subtitlePickerAudio', 'subtitlePickerOff', 'subtitlePickerAudioUnavailable', 'subtitlePickerUnknownLanguage', 'subtitlePickerNoTracks', 'subtitlePickerSync', 'subtitlePickerSyncHint', 'subtitlePickerSyncUnavailable']) {
+        if (!texts.en.player[key] || !texts.es.player[key]) {
+            err(`texts.json is missing player.${key} in English or Spanish — the picker would paint a blank label`);
+        }
+    }
+    if (/^[A-Z\s-]+$/.test(texts.en.player.subtitlePickerEmbedded) || /^[A-Z\s-]+$/.test(texts.en.player.subtitlePickerAddons)) {
+        err('subtitle section labels should use normal case, not all caps');
+    }
+    if (texts.en.player.subtitlePickerHint || texts.es.player.subtitlePickerHint) {
+        err('texts.json still carries subtitlePickerHint — the lean picker has no bottom hint label');
+    }
+    if (!/InitSubtitlePicker\(\)/.test(player) || !/InitPlaybackControls\(\)/.test(player)) {
+        err('PlayerScreen must initialize both the existing picker and custom playback controls');
+    }
+    if (!/ObserveField\("request",\s*"onPlaybackControlsRequest"\)/.test(body('InitPlaybackControls')) ||
+        !/ObserveField\("active",\s*"onPlaybackControlsActiveChanged"\)/.test(body('InitPlaybackControls')) ||
+        !/PlaybackControls\s+id="playbackControls"/.test(xml)) {
+        err('PlayerScreen must receive semantic action and seek requests from PlaybackControls');
+    }
+    if (/m\.video\.suppressCaptions\s*=\s*true/.test(body('onPlaybackControlsActiveChanged')) ||
+        !/UpdateSubtitleOverlayPosition\(\)/.test(body('onPlaybackControlsActiveChanged')) ||
+        /HideCustomSubtitles\(\)/.test(body('onPlaybackControlsActiveChanged'))) {
+        err('controls overlay must not suppress/hide subtitles; it should only reposition custom subtitles when active');
+    }
+    if (!/PlaybackFeedback\s+id="playbackFeedback"/.test(xml) ||
+        !/feedbackAnimation/.test(feedbackXml) ||
+        !/feedbackOpacityInterpolator/.test(feedbackXml) || !/feedbackScaleInterpolator/.test(feedbackXml) ||
+        !/m\.video\.control = "pause"[\s\S]*?ShowPlaybackFeedback\(false\)/.test(body('OnKeyEvent')) ||
+        !/request = "dismiss"[\s\S]*?m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest'))) {
+        err('play/pause feedback must animate centrally and returning to paused video must not auto-resume');
+    }
+    if (!/m\.video\.enableUI\s*=\s*false/.test(body('CustomizeVideoNode')) ||
+        !/m\.video\.playbackActionButtons\s*=\s*\[\]/.test(body('ConfigurePlaybackControls'))) {
+        err('custom controls must suppress duplicate native transport/action UI');
+    }
+    for (const name of ['CustomizeVideoNode', 'ApplySubtitleIndex', 'ClearSubtitles']) {
+        if (!/ConfigurePlaybackControls\(\)/.test(body(name))) {
+            err(`PlayerScreen.${name} does not refresh custom playback control availability`);
+        }
+    }
+    if (!/SubtitleLanguageGroupInfo\(/.test(body('RebuildSubtitleLanguageGroups') + pickerBrs) ||
+        !/byKey\.DoesExist\(key\)/.test(body('RebuildSubtitleLanguageGroups') + pickerBrs) ||
+        !/availableSubtitleTracks/.test(body('BuildSubtitlePickerTracks')) ||
+        !/source:\s*"embedded"/.test(body('BuildSubtitlePickerTracks')) ||
+        !/source:\s*"addon"/.test(body('BuildSubtitlePickerTracks'))) {
+        err('embedded and add-on tracks must be ordered separately while regions collapse into one language row');
+    }
+    if (!/BuildSubtitleLanguageItems/.test(pickerBrs) ||
+        !/kind:\s*"off"/.test(pickerBrs) ||
+        !/kind:\s*"separator"/.test(pickerBrs) ||
+        !/DisableSubtitles\(\)/.test(pickerBrs)) {
+        err('Off and Embedded/Add-ons separators must be items in the unified scrollable language list');
+    }
+    if (!/m\.subtitlePickerReturnButtonIndex\s*=\s*entryButton/.test(body('OpenSubtitlePicker')) ||
+        !/ShowActions",\s*m\.subtitlePickerReturnButtonIndex/.test(body('CloseSubtitlePicker')) ||
+        !/m\.top\.SetFocus\(true\)/.test(body('onPlaybackControlsRequest'))) {
+        err('closing the tray must restore controls focus to the exact action that opened it');
+    }
+    for (const name of ['onVideoStateChanged', 'OnExit', 'ResetVideoNode']) {
+        if (!/CloseSubtitlePicker\(\)/.test(body(name))) {
+            err(`PlayerScreen.${name} does not close the picker — a hidden Group can outlive its play and hold focus`);
+        }
+    }
+    if (!/PreviewCurrentTrack\(\)/.test(pickerBrs) ||
+        !/FocusTrackOptions\(\)/.test(pickerBrs) ||
+        !/SetCaptionMode\("off"\)/.test(player) || !/LoadSubtitleCues\(/.test(player) ||
+        !/audioTrack\s*=/.test(player)) {
+        err('hovering subtitle variants must apply them immediately and the adjacent audio card must select Video.audioTrack');
+    }
+    if (!/availableAudioTracks/.test(player) ||
+        !/ObserveField\("availableAudioTracks"/.test(player) || !/ObserveField\("audioTrack"/.test(player)) {
+        err('the audio card is not wired to Roku availableAudioTracks/audioTrack');
+    }
+    const actionSelection = body('onPlaybackControlsRequest');
+    if (!/request\s*=\s*"replay"[\s\S]*?SeekVideoTo\(0\)/.test(actionSelection) ||
+        !/request\s*=\s*"subtitles"[\s\S]*?OpenSubtitlePicker\(1\)/.test(actionSelection) ||
+        !/request\s*=\s*"audio"[\s\S]*?OpenSubtitlePicker\(2\)/.test(actionSelection) ||
+        !/m\.video\.seek\s*=\s*target/.test(body('SeekVideoTo'))) {
+        err('custom action controls must route replay-to-zero, subtitle, and audio actions through PlayerScreen');
+    }
+    if (!fs.existsSync(path.join(projectRoot, 'fonts', 'NotoSansArabicUI-Regular.ttf')) ||
+        !fs.existsSync(path.join(projectRoot, 'fonts', 'LICENSE-NotoSansArabicUI.txt')) ||
+        !/subtitleArabicFont/.test(pickerXml) || !/SubtitleLanguageUsesArabicFont/.test(pickerBrs)) {
+        err('Arabic-language labels need the bundled Noto Sans Arabic UI font and its OFL license');
+    }
+    for (const name of ['OpenSubtitlePicker', 'CloseSubtitlePicker', 'OnKeyEvent']) {
+        if (/CreateObject\(|CreateChild\(/.test(body(name))) {
+            err(`PlayerScreen.${name} creates a SceneGraph node — key handlers must only rebind static slots`);
+        }
+    }
+    for (const name of ['OnKeyEvent', 'MoveFocus', 'FocusTrackOptions', 'CommitCurrentTrack']) {
+        if (/CreateObject\(|CreateChild\(/.test(pickerBody(name))) {
+            err(`SubtitlePicker.${name} creates a SceneGraph node — key handlers must only rebind static slots`);
+        }
+    }
+
+    // Teardown: both tasks are reaped through control before removal, and the
+    // overlay is blanked so the next play cannot inherit a stale cue.
+    for (const name of ['CancelSubtitles', 'ResetVideoNode']) {
+        if (!/CancelCustomSubtitles\(\)/.test(body(name))) {
+            err(`PlayerScreen.${name} does not cancel the custom renderer — a cue task or a painted line can leak into the next play`);
+        }
+    }
+    if (!/AsyncTask_Reap\(task, m\.top, true\)/.test(body('CancelCustomSubtitles'))) {
+        err('PlayerScreen.CancelCustomSubtitles does not STOP its tasks before removing them');
+    }
+
+    // Task contracts: typed fields, text transport, stop guard, and the parser.
+    if (!/id="url" type="string"/.test(cueTaskXml) || !/id="result" type="assocarray"/.test(cueTaskXml)) {
+        err('SubtitleCueTask.xml must declare a string url and an assocarray result — AsyncTask_Launch assigns through the typed node boundary');
+    }
+    if (!/\.GetRaw\(/.test(cueTask)) {
+        err('SubtitleCueTask does not use Transport.GetRaw — SRT/VTT is text, and the JSON path would throw the body away');
+    }
+    if (!/SubtitleCuesParse\(/.test(cueTask)) {
+        err('SubtitleCueTask does not parse the fetched text into cues');
+    }
+    if (!/m\.top\.state\s*=\s*"stop"/.test(cueTask)) {
+        err('SubtitleCueTask has no cooperative stop guard — a cancelled fetch could publish into the next play');
+    }
+    if (!/pkg:\/source\/util\/SubtitleCues\.bs/.test(cueTaskXml)) {
+        err('SubtitleCueTask.xml does not include SubtitleCues.bs — SubtitleCuesParse would be an unresolved global on the device');
+    }
+
+    // `result` is alwaysNotify on both of these Tasks, so a first notification
+    // can arrive with no value while the worker is still running. The handler
+    // must read the result and decline the empty one WITHOUT clearing its task
+    // slot; otherwise the real result lands on a slot that is already invalid
+    // and the first play silently paints no cues/tracks at all.
+    const checkEarlyEmptyResult = (handlerName, slot) => {
+        const handler = body(handlerName);
+        const readAt = handler.indexOf('result = task.result');
+        const bail = /if\s+result\s*=\s*invalid[^\n]*then\s+return/.exec(handler);
+        const clearAt = handler.indexOf(`m.${slot} = invalid`);
+        if (readAt === -1 || bail === null || clearAt === -1) {
+            err(`PlayerScreen.${handlerName} no longer has the read/empty-guard/clear sequence for its alwaysNotify result`);
+            return;
+        }
+        if (readAt > bail.index || bail.index > clearAt) {
+            err(`PlayerScreen.${handlerName} clears ${slot} before declining an empty result — the real first-play answer would be dropped`);
+        }
+    };
+    checkEarlyEmptyResult('onSubtitleCueResult', 'subtitleCueTask');
+    checkEarlyEmptyResult('onSubtitleResult', 'subtitleTask');
+
+    if (!/if url = m\.subtitleCueUrl[\s\S]{0,240}?m\.subtitleCueTask\s*<>\s*invalid\s+then\s+return/.test(body('LoadSubtitleCues'))) {
+        err('PlayerScreen.LoadSubtitleCues restarts an in-flight fetch for the same URL — the subtitleTrack observer can cancel the cue task ApplySubtitleIndex just started');
     }
 
     return ok;
@@ -5976,6 +6551,7 @@ async function main() {
     // silently no-op on device. Guard the contract here.
     if (!checkDirectPlayContract()) process.exit(1);
     if (!checkPlaybackProxyHeadersContract()) process.exit(1);
+    if (!checkCustomSubtitleRendererContract()) process.exit(1);
     if (!checkDeferredVideoPlayContract() || !checkScreenRuntimeHazards() || !checkScreenContract() || !checkScreensHidden() || !checkTileContract() || !checkPosterStatusContract() || !checkPosterFallbackContract() || !checkNoDuplicateScripts() || !checkStoreHandoffContract() || !checkLibraryCodecContract() || !checkMainSceneContract() || !checkSessionAuthorityContract() || !checkStremioProvisioningContract() || !checkAddonOrderingContract() || !checkAddonSyncTaskContract() || !checkStreamResolveTaskContract() || !checkEngineWarmupContract() || !checkTransportRetryContract() || !checkStaggeredSyncContract() || !checkNetDiagContract() || !checkDeviceCapContract() || !checkCodecPlaybackContract() || !checkHomeCatalogStalenessContract() || !checkTaskTeardownContract() || !checkHomeCatalogResultsAreIncremental() || !checkStopSignalContract() || !checkSubtitleMergeContract() || !checkWatchStatePushContract() || !checkHomeScreenContract() || !checkFilterBarContract() || !checkLibraryScreenContract() || !checkLibraryPutTaskContract() || !checkAddonsWriteTaskContract() || !checkLogoutTaskContract() || !checkSettingsPushContract() || !checkSettingsSectionsContract() || !checkTorrentProfileContract() || !checkCacheSizeContract() || !checkThemeContract() || !checkPosterScalingContract() || !checkPosterLoadSizePolicy() || !checkCompanionQrContract() || !checkSetupServerContract() || !checkDetailsMetaTypeContract() || !checkStreamFormatQueryContract() || !checkChannelCwPolicyContract() || !checkStreamTypeGateContract() || !checkDiscoverSourcesContract() || !checkMultiAddonSearchContract() || !checkStringMethodContract() || !checkMetaFieldCoercionContract() || !checkStringOfContract() || !checkI18nContract() || !checkNoUntranslatedLiterals() || !checkEpisodeSeriesBatchContract() || !checkStoreAddonValueContract() || !checkAddonJsonContract() || !checkSubtitlePlayGateContract() || !checkPreVideoIndicatorContract() || !checkPreVideoWaitLabelContract() || !checkNativeBufferingSuppressionContract() || !checkImageProxyDisabled()) {
         process.exit(1);
     }

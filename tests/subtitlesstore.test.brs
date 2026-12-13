@@ -95,36 +95,38 @@ sub Test_Subtitles_IssuedFlag()
 end sub
 
 sub Test_Subtitles_LocalePicksMatch()
-    Harness_Suite("SubtitlesStore.PickTrack prefers the device locale language")
+    Harness_Suite("SubtitlesStore.PickTrack prefers the preferred subtitle language")
     store = SubtitlesStore(ScriptedTransport([]))
     tracks = [
         SubtitleTrack("1", "u1", "es", "Spanish")
         SubtitleTrack("2", "u2", "en", "English")
         SubtitleTrack("3", "u3", "it", "Italian")
     ]
-    Harness_Equal(store.PickTrack(tracks, "en_US"), 1, "es_es locale picks the English track")
-    Harness_Equal(store.PickTrack(tracks, "es_ES"), 0, "es_ES locale picks the Spanish track")
+    Harness_Equal(store.PickTrack(tracks, "en_US"), 1, "en_US picks the English track")
+    Harness_Equal(store.PickTrack(tracks, "es_ES"), 0, "es_ES picks the Spanish track")
+    Harness_Equal(store.PickTrack(tracks, "spa"), 0, "spa picks the Spanish track")
+    Harness_Equal(store.PickTrack(tracks, "sp"), 0, "Roku sp caption code picks the Spanish track")
 end sub
 
 sub Test_Subtitles_EnglishFallback()
-    Harness_Suite("SubtitlesStore.PickTrack falls back to English")
+    Harness_Suite("SubtitlesStore.PickTrack returns no match when preferred language is unavailable")
     store = SubtitlesStore(ScriptedTransport([]))
     tracks = [
         SubtitleTrack("1", "u1", "fr", "French")
         SubtitleTrack("2", "u2", "en", "English")
         SubtitleTrack("3", "u3", "it", "Italian")
     ]
-    Harness_Equal(store.PickTrack(tracks, "de_DE"), 1, "unmatched locale falls back to English")
+    Harness_Equal(store.PickTrack(tracks, "de_DE"), -1, "unmatched preferred language deactivates subtitles")
 end sub
 
 sub Test_Subtitles_FirstFallback()
-    Harness_Suite("SubtitlesStore.PickTrack falls back to the first track")
+    Harness_Suite("SubtitlesStore.PickTrack does not fall back to first track")
     store = SubtitlesStore(ScriptedTransport([]))
     tracks = [
         SubtitleTrack("1", "u1", "fr", "French")
         SubtitleTrack("2", "u2", "it", "Italian")
     ]
-    Harness_Equal(store.PickTrack(tracks, "de_DE"), 0, "no English falls back to the first track")
+    Harness_Equal(store.PickTrack(tracks, "de_DE"), -1, "no preferred-language match returns -1")
 end sub
 
 sub Test_Subtitles_PickEmpty()
@@ -133,7 +135,27 @@ sub Test_Subtitles_PickEmpty()
     Harness_Equal(store.PickTrack([], "en_US"), -1, "empty list picks nothing")
     Harness_Equal(store.PickTrack(invalid, "en_US"), -1, "invalid list picks nothing")
     tracks = [SubtitleTrack("1", "u1", "es", "Spanish")]
-    Harness_Equal(store.PickTrack(tracks, ""), 0, "blank locale still returns a track")
+    Harness_Equal(store.PickTrack(tracks, ""), -1, "blank preferred language deactivates subtitles")
+    Harness_Equal(store.PickTrack(tracks, invalid), -1, "invalid preferred language deactivates subtitles")
+end sub
+
+sub Test_Subtitles_PickCanonicalLanguage()
+    Harness_Suite("SubtitlesStore.PickTrack canonicalizes language codes")
+    store = SubtitlesStore(ScriptedTransport([]))
+    tracks = [
+        SubtitleTrack("1", "u1", "et", "Estonian")
+        SubtitleTrack("2", "u2", "es", "Spanish")
+    ]
+    Harness_Equal(store.PickTrack(tracks, "es_ES"), 1, "Spanish preference does not match Estonian est/et")
+    Harness_Equal(store.PickTrack(tracks, "sp"), 1, "Roku sp preference matches Spanish")
+    Harness_Equal(store.PickTrack(tracks, "spa"), 1, "spa preference matches Spanish")
+    Harness_Equal(store.PickTrack(tracks, "est"), 0, "est preference matches Estonian")
+    tracks6392 = [
+        SubtitleTrack("1", "u1", "est", "Estonian")
+        SubtitleTrack("2", "u2", "spa", "Spanish")
+    ]
+    Harness_Equal(store.PickTrack(tracks6392, "es-ES"), 1, "es-ES does not match est 639-2 code")
+    Harness_Equal(store.PickTrack(tracks6392, "et"), 0, "et matches est 639-2 code")
 end sub
 
 sub Test_Subtitles_TrackLangMatchesLang()
@@ -144,7 +166,7 @@ sub Test_Subtitles_TrackLangMatchesLang()
         SubtitleTrack("2", "u2", "en", "English")
     ]
     Harness_Equal(store.TrackLang(tracks[0]), "", "langName alone yields no code")
-    Harness_Equal(store.TrackLang({ lang: "EN" }), "en", "lang lowercased from mixed case")
+    Harness_Equal(store.TrackLang({ lang: "EN" }), "eng", "lang canonicalized from mixed case")
     Harness_Equal(store.PickTrack(tracks, "en_US"), 1, "English picked from lang, not langName")
 end sub
 
@@ -163,6 +185,6 @@ sub Test_Subtitles_NonTextLangIsNoCode()
     store = SubtitlesStore(ScriptedTransport([]))
     Harness_Equal(store.TrackLang({ lang: 42 }), "", "numeric lang is no code")
     Harness_Equal(store.TrackLang({ lang: { code: "es" } }), "", "container lang is no code")
-    Harness_Equal(store.TrackLang({ lang: "EN" }), "en", "text lang is still lowercased")
+    Harness_Equal(store.TrackLang({ lang: "EN" }), "eng", "text lang is canonicalized")
     Harness_Equal(store.PickTrack([{ lang: 42 }, { lang: "en" }], "en-GB"), 1, "a numeric lang is skipped, not thrown on")
 end sub

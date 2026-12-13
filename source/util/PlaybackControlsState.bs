@@ -1,0 +1,75 @@
+' Pure playback-control state helpers. Keep key transitions, time formatting,
+' and seek arithmetic outside SceneGraph components so they can be unit-tested.
+
+function PlaybackControlsModeAfterKey(mode as string, key as string) as string
+    if mode = "actions"
+        if key = "up" then return "video"
+        if key = "down" then return "progress"
+        return mode
+    end if
+    if mode = "progress"
+        if key = "up" then return "actions"
+        if key = "OK" then return "video"
+        return mode
+    end if
+    return mode
+end function
+
+function PlaybackControlsNextAction(index as integer, delta as integer, count as integer) as integer
+    if count <= 0 then return -1
+    nextIndex = index + delta
+    while nextIndex < 0
+        nextIndex = nextIndex + count
+    end while
+    while nextIndex >= count
+        nextIndex = nextIndex - count
+    end while
+    return nextIndex
+end function
+
+function PlaybackControlsSeekTarget(position as dynamic, duration as dynamic, delta as integer, stepSeconds as integer) as integer
+    if position = invalid then return 0
+    if duration = invalid then return 0
+    if duration <= 0 then return 0
+    if stepSeconds < 1 then stepSeconds = 1
+    target = Int(position) + delta * stepSeconds
+    if target < 0 then target = 0
+    if target > Int(duration) then target = Int(duration)
+    return target
+end function
+
+function PlaybackControlsProgressFraction(position as dynamic, duration as dynamic) as float
+    if position = invalid or duration = invalid then return 0.0
+    if duration <= 0 then return 0.0
+    fraction = position / duration
+    if fraction < 0 then fraction = 0.0
+    if fraction > 1 then fraction = 1.0
+    return fraction
+end function
+
+function PlaybackControlsTrickPlayRate(level as integer, rates as object) as integer
+    if rates = invalid or level < 1 or level > rates.Count() then return 0
+    return rates[level - 1]
+end function
+
+function PlaybackControlsFormatTime(seconds as dynamic) as string
+    if seconds = invalid then return "--:--"
+    try
+        value = Int(seconds)
+    catch e
+        return "--:--"
+    end try
+    if value < 0 then value = 0
+    hours = Int(value / 3600)
+    minutes = Int((value - hours * 3600) / 60)
+    secs = value - hours * 3600 - minutes * 60
+    if hours > 0
+        return hours.ToStr() + ":" + PlaybackControlsPad2(minutes) + ":" + PlaybackControlsPad2(secs)
+    end if
+    return PlaybackControlsPad2(minutes) + ":" + PlaybackControlsPad2(secs)
+end function
+
+function PlaybackControlsPad2(value as integer) as string
+    if value < 10 then return "0" + value.ToStr()
+    return value.ToStr()
+end function
