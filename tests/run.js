@@ -5654,6 +5654,9 @@ function checkAddonOrderingContract() {
     if (!/m\.registry\.Write\(\s*m\.RegistryKey\(\)/.test(saveBody)) {
         err('AddonsStore.Save no longer writes the record map');
     }
+    if (!saveInstalled || !/m\.registry\.Read\(\s*m\.RegistryKey\(\)\s*\+\s*"_c"/.test(saveInstalled) || !/<> payload/.test(saveInstalled)) {
+        err('AddonsStore.SaveInstalledChunked writes every chunk unconditionally — compare the stored payload first, or a large installed set times out the render thread');
+    }
     const load = member(storeCode, 'Load');
     if (!load || !/m\.registry\.Read\(\s*m\.OrderKey\(\)/.test(load)) {
         err('AddonsStore.Load does not read the order key — the order would be rebuilt from scratch on every launch');
@@ -5661,7 +5664,10 @@ function checkAddonOrderingContract() {
     // The reason a second key exists at all: FormatJson(m.installed) is a JSON
     // OBJECT, and ParseJson does not preserve object key order, so an order
     // stored there is silently gone by the next relaunch.
-    if (/FormatJson\(\s*m\.order\s*\)/.test(storeCode.replace(/m\.registry\.Write\(\s*m\.OrderKey\(\)\s*,\s*FormatJson\(\s*m\.order\s*\)\s*\)/, ''))) {
+    const orderFormatting = storeCode
+        .replace(/m\.registry\.Write\(\s*m\.OrderKey\(\)\s*,\s*FormatJson\(\s*m\.order\s*\)\s*\)/, '')
+        .replace(/orderJson\s*=\s*FormatJson\(\s*m\.order\s*\)/, '');
+    if (/FormatJson\(\s*m\.order\s*\)/.test(orderFormatting)) {
         err('AddonsStore formats m.order somewhere other than its own array key — a JSON object does not round-trip key order, so the order cannot live in the record map');
     }
 

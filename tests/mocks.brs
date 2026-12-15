@@ -7,7 +7,9 @@
 ' every request made. Suites assert against the log and inject via the script.
 
 function MockRegistry() as object
-    registry = { values: {}, failWrites: false }
+    ' writes/flushes count calls so a suite can assert that an unchanged save
+    ' does not touch the registry at all.
+    registry = { values: {}, failWrites: false, writes: 0, flushes: 0 }
     registry.Read = function(key as string) as string
         if m.values[key] <> invalid then return m.values[key]
         return ""
@@ -17,11 +19,13 @@ function MockRegistry() as object
     ' that checks, and a stand-in that always succeeded could not exercise the
     ' path where the registry says no.
     registry.Write = function(key as string, value as string) as boolean
+        m.writes = m.writes + 1
         if m.failWrites then return false
         m.values[key] = value
         return true
     end function
     registry.Flush = function() as dynamic
+        m.flushes = m.flushes + 1
         return true
     end function
     registry.Delete = function(key as string) as boolean

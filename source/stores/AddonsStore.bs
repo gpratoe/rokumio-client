@@ -1101,22 +1101,33 @@ class AddonsStore
 
     sub Save()
         if m.registry = invalid then return
-        ok = m.SaveInstalledChunked()
-        if not m.registry.Write(m.OrderKey(), FormatJson(m.order)) then ok = false
-        flushed = m.registry.Flush()
-        if flushed <> true then ok = false
+        installed = m.SaveInstalledChunked()
+        ok = installed.ok
+        wrote = installed.wrote
+        orderJson = FormatJson(m.order)
+        if m.registry.Read(m.OrderKey()) <> orderJson
+            if not m.registry.Write(m.OrderKey(), orderJson) then ok = false
+            wrote = true
+        end if
+        ' Flush is the expensive part on device. Only pay it when something
+        ' actually changed; account sync saves once per installed add-on, and
+        ' the unchanging chunks would otherwise be rewritten every time.
+        if wrote
+            flushed = m.registry.Flush()
+            if flushed <> true then ok = false
+        end if
         if ok then m.CleanupLegacyInstalled()
     end sub
 
     ' Persist installed addons as size-based chunks. A single large JSON blob can
     ' be reported as written/flushed but not survive restart on some devices;
     ' chunking keeps each registry value small.
-    function SaveInstalledChunked() as boolean
+    function SaveInstalledChunked() as object
         targetBytes = 4000
         chunks = []
         current = {}
         currentSize = 2 ' "{}"
-        for each id in m.installed
+        for each id in m.OrderedInstalledIds()
             record = m.installed[id]
             entry = {}
             entry[id] = record
@@ -1143,15 +1154,54 @@ class AddonsStore
 
         oldMeta = m.ReadChunkMeta(m.RegistryKey())
         ok = true
+        wrote = false
         for i = 0 to chunks.Count() - 1
-            if not m.registry.Write(m.RegistryKey() + "_c" + i.ToStr(), FormatJson(chunks[i])) then ok = false
+            payload = FormatJson(chunks[i])
+            ' Compare before writing: a chunk whose content did not change is
+            ' already durable, and rewriting it (and flushing) is what made a
+            ' large installed set time out on the render thread.
+            if m.registry.Read(m.RegistryKey() + "_c" + i.ToStr()) <> payload
+                if not m.registry.Write(m.RegistryKey() + "_c" + i.ToStr(), payload) then ok = false
+                wrote = true
+            end if
         end for
         meta = FormatJson({ v: 1, chunks: chunks.Count(), entries: m.installed.Count() })
-        if not m.registry.Write(m.RegistryKey() + "_meta", meta) then ok = false
+        if m.registry.Read(m.RegistryKey() + "_meta") <> meta
+            if not m.registry.Write(m.RegistryKey() + "_meta", meta) then ok = false
+            wrote = true
+        end if
         for i = chunks.Count() to oldMeta.chunks - 1
             m.registry.Delete(m.RegistryKey() + "_c" + i.ToStr())
+            wrote = true
         end for
-        return ok
+        return { ok: ok, wrote: wrote }
+    end function
+
+    ' Stable order for chunk packing. Iterating m.installed directly is
+    ' hash-order, and roAssociativeArray reorders when it grows: past a size
+    ' threshold every chunk's JSON changed and the incremental save rewrote all
+    ' of them. m.order is the persisted display order; anything missing from it
+    ' is sorted deterministically so a legacy registry cannot churn either.
+    function OrderedInstalledIds() as object
+        ids = []
+        seen = {}
+        if m.order <> invalid
+            for each id in m.order
+                if m.installed[id] <> invalid and not seen.DoesExist(id)
+                    ids.Push(id)
+                    seen[id] = true
+                end if
+            end for
+        end if
+        leftovers = []
+        for each id in m.installed
+            if not seen.DoesExist(id) then leftovers.Push(m.installed[id])
+        end for
+        m.SortByNameThenId(leftovers)
+        for each record in leftovers
+            ids.Push(record.id)
+        end for
+        return ids
     end function
 
     function ReadChunkMeta(baseKey as string) as object

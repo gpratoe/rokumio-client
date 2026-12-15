@@ -1196,3 +1196,57 @@ sub Test_Addons_MetaAddresses_PreferredIsCinemetaDeduped()
     Harness_Equal(addresses.Count(), 1, "Cinemeta should appear once")
     Harness_Equal(addresses[0], cinemeta, "preferred Cinemeta remains first and only candidate")
 end sub
+
+sub Test_Addons_SaveWritesOnlyChangedData()
+    Harness_Suite("AddonsStore rewrites only what changed")
+    registry = MockRegistry()
+    addons = AddonsStore(ScriptedTransport([]), registry, "stremio")
+    addons.Register(RecordFixture("com.a.addon", "Alpha"))
+
+    writesAfterChange = registry.writes
+    flushesAfterChange = registry.flushes
+    Harness_Ok(writesAfterChange > 0, "the first save writes")
+    Harness_Ok(flushesAfterChange > 0, "the first save flushes")
+
+    ' Account sync saves once per add-on it adopts; an unchanged save must not
+    ' rewrite every chunk or flush the registry again.
+    addons.Save()
+    Harness_Equal(registry.writes, writesAfterChange, "an unchanged save writes nothing")
+    Harness_Equal(registry.flushes, flushesAfterChange, "an unchanged save does not flush")
+
+    addons.Register(RecordFixture("com.b.addon", "Beta"))
+    Harness_Ok(registry.writes > writesAfterChange, "a real change is written")
+    Harness_Ok(registry.flushes > flushesAfterChange, "a real change flushes")
+end sub
+
+sub Test_Addons_IncrementalSaveScalesWithManyAddons()
+    Harness_Suite("AddonsStore saves incrementally with many add-ons")
+    registry = MockRegistry()
+    addons = AddonsStore(ScriptedTransport([]), registry, "stremio")
+
+    ' Big records so the installed set spans many chunks, like a real account
+    ' with a lot of add-ons (the crash trace had 41).
+    bigText = ""
+    for i = 0 to 199
+        bigText = bigText + "0123456789"
+    end for
+    count = 30
+    for i = 0 to count - 1
+        record = RecordFixture("com.example.addon" + i.ToStr(), "Addon " + i.ToStr())
+        record.description = bigText
+        Harness_Ok(addons.Register(record), "addon " + i.ToStr() + " registered")
+    end for
+
+    meta = ParseJson(registry.values["stremio_addons_meta"])
+    Harness_Ok(meta.chunks > 1, "the installed set spans several chunks")
+
+    writesAfterBulk = registry.writes
+    flushesAfterBulk = registry.flushes
+    addons.Save()
+    Harness_Equal(registry.writes, writesAfterBulk, "an unchanged save after many add-ons writes nothing")
+    Harness_Equal(registry.flushes, flushesAfterBulk, "an unchanged save after many add-ons does not flush")
+
+    ' Every register saves. A full rewrite costs chunks-per-add-on (quadratic);
+    ' incremental saving costs the tail chunk plus meta and order.
+    Harness_Ok(writesAfterBulk < count * 6, "bulk registration does not rewrite every chunk per add-on (writes=" + writesAfterBulk.ToStr() + ")")
+end sub
