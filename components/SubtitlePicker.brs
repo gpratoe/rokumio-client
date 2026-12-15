@@ -844,11 +844,15 @@ sub EnsureAudioVisible()
     if m.audioFocusSlot >= slots then m.audioFocusSlot = slots - 1
 end sub
 
-function SubtitleLanguageUsesArabicFont(key as string) as boolean
+' Both take dynamic on purpose: a track row has no language key at all, and
+' a typed `as string` parameter casts invalid BEFORE the guard in the body can
+' run, which is a hard &h18 Type Mismatch at the call.
+function SubtitleLanguageUsesArabicFont(key as dynamic) as boolean
+    if key = invalid then return false
     return key = "ara" or key = "fas" or key = "urd" or key = "pus" or key = "kur" or key = "snd" or key = "uig"
 end function
 
-function PickerFontForLangKey(langKey as string, fontSize as integer) as dynamic
+function PickerFontForLangKey(langKey as dynamic, fontSize as integer) as dynamic
     if langKey = invalid or langKey = "" then return invalid
     key = LCase(langKey.Trim())
     if key = "" then return invalid
@@ -1205,7 +1209,8 @@ sub Render()
             if edgeDim > 0
                 slot.group.opacity = 1.0 - edgeDim
                 if trackFontSize < 34
-                    pickerFont = PickerFontForLangKey(invalid, trackFontSize)
+                    ' Track rows are ordinals, not languages: no script font.
+                    pickerFont = PickerFontForLangKey("", trackFontSize)
                     if slot.text <> invalid then slot.text.font = "font:MediumSystemFont"
                 end if
             end if

@@ -6177,6 +6177,11 @@ function checkCustomSubtitleRendererContract() {
         !/id="sectionLabel"/.test(pickerSectionXml) || !/id="sectionRule"/.test(pickerSectionXml)) {
         err('Embedded/Add-ons headings must be two instances of the same reusable section component');
     }
+    if (!/function PickerFontForLangKey\(langKey as dynamic,/.test(pickerBrs) ||
+        !/function SubtitleLanguageUsesArabicFont\(key as dynamic\)/.test(pickerBrs) ||
+        !/if langKey = invalid or langKey = "" then return invalid/.test(pickerBrs)) {
+        err('SubtitlePicker font helpers must accept dynamic language keys: a typed string parameter casts invalid before the guard, which crashes the picker on track rows');
+    }
     if (!/function AudioTrackDisplayLabel\(track as object\)/.test(pickerBrs) ||
         !/return info\.label/.test(pickerBody('AudioTrackDisplayLabel')) ||
         /LookupCI\("Name"\)|LookupCI\("name"\)/.test(pickerBody('AudioTrackDisplayLabel'))) {
