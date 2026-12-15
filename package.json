@@ -1,6 +1,6 @@
 {
     "name": "rokumio-client",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "private": true,
     "description": "Native Roku client for Stremio addons and debrid streams",
     "scripts": {
