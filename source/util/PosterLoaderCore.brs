@@ -173,6 +173,10 @@ sub PosterLoaderCore_ApplyRequest(state as object)
 end sub
 
 sub PosterLoaderCore_OnTargetChanged(state as object)
+    ' The target change can arrive before the wrapper finished building its
+    ' state (a child sets target during its own init). An unset state is
+    ' Invalid, and `state.top` is then a hard &hec crash, so ignore it.
+    if state = invalid then return
     top = state.top
     if top = invalid then return
     target = top.target

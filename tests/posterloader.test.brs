@@ -393,3 +393,12 @@ sub Test_PosterLoader_RetryTimerIgnoredAfterUriChange()
     Harness_Equal(state.top.status, "ready", "ready state unchanged by stale retry callback")
     Harness_Ok(state.top.ready = true, "ready flag unchanged by stale retry callback")
 end sub
+
+sub Test_PosterLoader_IgnoresInvalidState()
+    Harness_Suite("PosterLoader ignores a target change before its state exists")
+    ' A child can set `target` during its own init, before the wrapper has
+    ' built m.loaderState. The observer then hands the core Invalid, and
+    ' `state.top` used to be a hard &hec crash on device.
+    PosterLoaderCore_OnTargetChanged(invalid)
+    Harness_Ok(true, "invalid state is ignored instead of crashing")
+end sub

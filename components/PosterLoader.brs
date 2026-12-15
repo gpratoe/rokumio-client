@@ -19,6 +19,7 @@ sub init()
 end sub
 
 sub onTargetChanged()
+    if m.loaderState = invalid then return
     PosterLoaderCore_OnTargetChanged(m.loaderState)
 end sub
 
