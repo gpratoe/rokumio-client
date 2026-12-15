@@ -650,9 +650,18 @@ function BuildTrackOptionsFor(source as string, groupIndex as integer, tracks as
     groups = addonLanguages
     if source = "embedded" then groups = embeddedLanguages
     if groupIndex < 0 or groupIndex >= groups.Count() then return options
+    ' Roku can list the same track more than once (duplicate embedded entries,
+    ' or the same URL repeated). Showing it twice made the checkmark sit on the
+    ' first copy while focus moved through the second, which read as a ghost
+    ' selection a couple of rows above. One row per track identity.
+    seen = {}
     for each trackIndex in groups[groupIndex].indexes
         if trackIndex < 0 or trackIndex >= tracks.Count() then continue for
         track = tracks[trackIndex]
+        identity = SubtitleTextValue(track.source) + "|" + SubtitleTextValue(track.trackName)
+        if SubtitleTextValue(track.trackName) = "" then identity = identity + "|" + track.rawIndex.ToStr()
+        if seen.DoesExist(identity) then continue for
+        seen[identity] = true
         options.Push({
             index: trackIndex
             label: SubtitleTrackOptionLabel(options.Count() + 1)
@@ -1184,13 +1193,18 @@ sub Render()
     if m.trackFocusLineBottom <> invalid
         if trackActive then m.trackFocusLineBottom.opacity = 0.9 else m.trackFocusLineBottom.opacity = 0.2
     end if
+    ' One canonical selected option. Matching by trackName alone marked EVERY
+    ' row carrying that name, which reads as a ghost selection with a checkmark
+    ' below the focused row when the track list repeats an entry.
+    selectedTrackIndex = -1
+    if m.trackOptions <> invalid then selectedTrackIndex = TrackOptionForSelection(m.trackOptions, m.selectedTrackName, m.selectedSubtitleIndex)
     for i = 0 to SUBTITLE_PICKER_TRACK_SLOTS() - 1
         slot = m.trackSlots[i]
         index = m.trackOffset + i
         if m.mode = "subtitles" and trackCount > 0 and index >= 0 and index < trackCount
             option = m.trackOptions[index]
             focused = (m.column = 2 and index = m.trackIndex)
-            selected = (option.trackName <> "" and option.trackName = m.selectedTrackName)
+            selected = (index = selectedTrackIndex)
             slot.group.visible = true
             slot.group.opacity = 1.0
             PaintSlot(slot, option.label, focused, selected, t)
