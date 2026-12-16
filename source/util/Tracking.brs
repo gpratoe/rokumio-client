@@ -37,11 +37,11 @@ function TrackingLibraryUrl(address as string, contentType as string, metaId as 
 end function
 
 ' The player action a Video state maps to, or "" for states that are not a
-' player event of their own (buffering, for instance, is not something a
-' tracking service should hear about).
+' player event of their own. Stremio sends stop only when the player closes
+' before the end (playback_started && !ended); a naturally finished video is
+' not a stop, and buffering is not an event either.
 function TrackingActionForVideoState(state as string) as string
     if state = "playing" then return "start"
     if state = "paused" then return "pause"
-    if state = "finished" then return "stop"
     return ""
 end function

@@ -167,16 +167,25 @@ function checkTrackingAddonContract() {
     if (!/TrackingActionForVideoState\(state\)/.test(player) || !/DispatchPlayerEvent\(trackingAction\)/.test(player)) {
         err('PlayerScreen does not map Video state changes to tracking player events');
     }
-    if (!/function OnExit\(\) as void[\s\S]*?DispatchPlayerEvent\("stop", true\)[\s\S]*?end function/.test(player)) {
-        err('PlayerScreen.OnExit does not send the tracking stop event');
+    if (!/function OnExit\(\) as void[\s\S]*?if not m\.trackingEnded then DispatchPlayerEvent\("stop", true\)[\s\S]*?end function/.test(player)) {
+        err('PlayerScreen.OnExit does not guard the tracking stop event with m.trackingEnded');
+    }
+    if (/state = "finished" then return "stop"/.test(helper)) {
+        err('Tracking.brs maps a naturally finished video to stop — Stremio only sends stop when the player closes before the end');
     }
     if (!/request = "commitSeek"[\s\S]*?DispatchPlayerEvent\("start", true\)/.test(player)) {
         err('PlayerScreen does not re-send the current tracking state after a seek');
     }
     // Only add-ons that actually declare the player resource and match the
     // video may be asked, and delivery must be an off-thread, reaped task.
-    if (!/AddonsSupportsResource",[^\n]*"player"/.test(player) || !/AddonsGetAll"/.test(player)) {
+    if (!/AddonsSupportsResource",[^\n]*resource/.test(player) || !/AddonsGetAll"/.test(player) ||
+        !/EnqueueTrackingUrls\("player"/.test(player)) {
         err('PlayerScreen does not filter tracking events by the addon player resource');
+    }
+    if (!/EnqueueTrackingUrls\("library"/.test(player) ||
+        !/watchedNow = m\.stores\.library\.callFunc\("LibraryMarkWatchedIfFinished"/.test(player) ||
+        !/if watchedNow = true then DispatchLibraryEvent\("watched"/.test(player)) {
+        err('PlayerScreen does not report the auto-watched flip as a tracking library event');
     }
     if (!/AsyncTask_Launch\(m\.top, "TrackingEventTask"/.test(player) ||
         !/sub onTrackingEventResult\(\)[\s\S]*?AsyncTask_Reap\(task, m\.top, false\)/.test(player)) {
@@ -184,6 +193,21 @@ function checkTrackingAddonContract() {
     }
     if (!/pkg:\/source\/stores\/Transport\.bs/.test(taskXml) || !/Transport\(\)/.test(task) || !/\.Get\(url\)/.test(task)) {
         err('TrackingEventTask does not deliver events over Transport GET');
+    }
+
+    // Library events come from the one account-write pipeline, matching
+    // Stremio's library resource events.
+    const coordinatorXml = read('components/LibraryWriteCoordinator.xml');
+    const coordinator = code(read('components/LibraryWriteCoordinator.brs'));
+    if (!/pkg:\/source\/util\/Tracking\.brs/.test(coordinatorXml) || !/TrackingLibraryUrl\(/.test(coordinator)) {
+        err('LibraryWriteCoordinator does not deliver tracking library events');
+    }
+    if (!/sub OnWatchedChange[\s\S]*?QueueTrackingEvent\(/.test(coordinator) ||
+        !/sub OnLibraryChange[\s\S]*?QueueTrackingEvent\(/.test(coordinator)) {
+        err('LibraryWriteCoordinator does not queue tracking events for watched or membership changes');
+    }
+    if (!/AddonsSupportsResource",[^\n]*"library"/.test(coordinator) || !/chunk\.Count\(\) >= 100/.test(coordinator)) {
+        err('LibraryWriteCoordinator library events must target matching addons and cap video ids at 100 per event');
     }
     return ok;
 }

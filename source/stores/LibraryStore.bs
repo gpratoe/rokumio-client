@@ -423,9 +423,12 @@ class LibraryStore
     ' so re-watching never duplicates. The local set is display-side only — it
     ' is written here on both guest and stremio sessions but never pushed to the
     ' account (the push clones the account's own flags, see BuildWatchStateItem).
-    sub MarkWatchedIfFinished(metaId as dynamic, videoId as dynamic, position as integer, duration as integer)
-        if duration <= 0 then return
-        if position < duration * WATCHED_THRESHOLD then return
+    ' Returns true only when this call NEWLY marked the video watched - the
+    ' caller uses that to send the tracking add-on the watched event Stremio
+    ' sends when the library item's watched state flips.
+    function MarkWatchedIfFinished(metaId as dynamic, videoId as dynamic, position as integer, duration as integer) as boolean
+        if duration <= 0 then return false
+        if position < duration * WATCHED_THRESHOLD then return false
         ' videoId wins when both arrive (an episode key beats the meta key);
         ' either being text is enough to key the watch.
         key = ""
@@ -434,11 +437,12 @@ class LibraryStore
         else if m.HasText(metaId)
             key = metaId
         end if
-        if key = "" then return
-        if m.HasKey(m.watched, key) then return
+        if key = "" then return false
+        if m.HasKey(m.watched, key) then return false
         m.watched[key] = true
         m.Save()
-    end sub
+        return true
+    end function
 
     ' Coarse whole-item watched: the local set has the metaId, or the account
     ' layer flagged the whole item watched (flaggedWatched/timesWatched). Movies

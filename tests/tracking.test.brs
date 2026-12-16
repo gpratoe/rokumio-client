@@ -24,7 +24,7 @@ sub Test_Tracking_ActionForVideoState()
     Harness_Suite("Video states map to tracking player actions")
     Harness_Equal(TrackingActionForVideoState("playing"), "start", "playing is start/resume")
     Harness_Equal(TrackingActionForVideoState("paused"), "pause", "paused is pause")
-    Harness_Equal(TrackingActionForVideoState("finished"), "stop", "finished is stop")
+    Harness_Equal(TrackingActionForVideoState("finished"), "", "finished is not a stop event")
     Harness_Equal(TrackingActionForVideoState("buffering"), "", "buffering is not an event")
     Harness_Equal(TrackingActionForVideoState("error"), "", "error is not an event of its own")
 end sub

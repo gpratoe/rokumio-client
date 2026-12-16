@@ -711,6 +711,25 @@ end sub
 ' place (which re-runs the series-complete check for the grid "done" badge).
 ' "restWatched"/"restUnwatched" operate on the focused season's video id list,
 ' from its first episode through the focused one.
+' The video ids an edit actually marked: one for a single episode, the
+' focused season's list from its first episode through the focused one for a
+' rest-of-season edit.
+function ChangedVideoIds(kind as string, action as object) as object
+    ids = []
+    if kind = "restWatched" or kind = "restUnwatched"
+        if action.seasonIds <> invalid and Type(action.seasonIds) = "roArray"
+            last = action.seasonIndex
+            if last >= action.seasonIds.Count() then last = action.seasonIds.Count() - 1
+            for i = 0 to last
+                ids.Push(action.seasonIds[i])
+            end for
+        end if
+    else if action.videoId <> invalid and action.videoId <> ""
+        ids.Push(action.videoId)
+    end if
+    return ids
+end function
+
 sub ApplyWatchChange(kind as string, action as object)
     if m.stores = invalid then return
     if kind = "watch"
@@ -725,6 +744,10 @@ sub ApplyWatchChange(kind as string, action as object)
     m.top.watchedChange = {
         metaId: action.metaId
         videoId: action.videoId
+        ' Which videos this edit touched and in which direction, so the
+        ' tracking add-on event can name them like Stremio's does.
+        videoIds: ChangedVideoIds(kind, action)
+        watched: (kind = "watch" or kind = "restWatched")
         orderedVideoIds: m.orderedVideoIds
         name: m.meta.name
         metaType: m.meta.type
