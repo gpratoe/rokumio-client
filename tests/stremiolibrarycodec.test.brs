@@ -50,7 +50,7 @@ sub Test_StremioLibraryCodec_ClassifiesItems()
     Harness_Equal(entry.metaId, "tt1:1:1", "meta id travels through")
     Harness_Equal(entry.season, 1, "season decoded from video id")
     Harness_Equal(entry.episode, 1, "episode decoded from video id")
-    Harness_Equal(entry.position, 312000, "position is raw ms")
+    Harness_Equal(entry.position, 312, "position converted from ms to player seconds")
     Harness_Equal(entry.posterShape, "", "no posterShape means empty")
 
     ' flaggedWatched / timesWatched mark the whole item watched; the raw bitfield
@@ -121,16 +121,16 @@ sub Test_StremioLibraryCodec_BuildWatchStateMerges()
     packet = {
         metaId: "tt1:1:1"
         videoId: "tt1:1:1"
-        position: 438000
-        duration: 1200000
+        position: 438
+        duration: 1200
         metaType: "series"
         name: "Fixture tt1:1:1"
         poster: "https://img.example.com/tt1:1:1.png"
     }
     built = codec.BuildWatchStateItem("stremio", cache, "2024-06-01T00:00:00Z", packet)
     Harness_Ok(built <> invalid, "build succeeds for a cached item")
-    Harness_Equal(built.state.timeOffset, 438000, "position overwritten")
-    Harness_Equal(built.state.duration, 1200000, "duration overwritten")
+    Harness_Equal(built.state.timeOffset, 438000, "position converted back to ms")
+    Harness_Equal(built.state.duration, 1200000, "duration converted back to ms")
     Harness_Equal(built.state.lastWatched, "2024-06-01T00:00:00Z", "lastWatched stamped")
     Harness_Equal(built.state.timesWatched, 3, "server-authored timesWatched survives")
     Harness_Equal(built.removed, false, "membership flags survive untouched")
@@ -147,8 +147,8 @@ sub Test_StremioLibraryCodec_BuildWatchStateResurfacesRemovedItem()
         metaType: "movie"
         name: "Removed Movie"
         poster: "https://img.example.com/ttR.png"
-        position: 300000
-        duration: 600000
+        position: 300
+        duration: 600
     }
 
     ' Explicitly removed then watched again: temp must flip on so it re-enters CW
@@ -188,7 +188,7 @@ sub Test_StremioLibraryCodec_BuildWatchStateFallbackAndDefaults()
     Harness_Equal(built.removed, true, "temp entry is removed")
     Harness_Equal(built.temp, true, "temp entry is temp")
     Harness_Equal(built.state.video_id, "tt9", "video id defaults to the meta id")
-    Harness_Equal(built.state.timeOffset, 2000, "position survives the fallback")
+    Harness_Equal(built.state.timeOffset, 2000000, "position converted to ms in the fallback")
     Harness_Equal(codec.BuildWatchStateItem("guest", [], "2024-06-01T00:00:00Z", {
         metaId: "tt9"
     }), invalid, "guest session refuses to build")

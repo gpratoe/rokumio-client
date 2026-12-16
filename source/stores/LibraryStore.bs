@@ -53,7 +53,8 @@ const MAX_GUEST_SAVED = 100
 
 ' A video counts as watched when the player position has reached ~70% of its
 ' duration (so a movie/episode finished per Stremio's rule). position/duration
-' are milliseconds; the comparison stays on integer math.
+' are in the player's SECONDS (Stremio's millisecond values are converted at
+' the account boundary); the comparison stays on integer math.
 const WATCHED_THRESHOLD = 0.7
 const MAX_CONTINUE_WATCHING = 8
 
