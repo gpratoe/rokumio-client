@@ -20,7 +20,12 @@ sub discover()
         if m.top.addonAddress <> "" and m.top.metaType <> "" and m.top.catalogId <> ""
             parts = []
             if m.top.genre <> "" then parts.Push("genre=" + http.EncodeQueryValue(m.top.genre))
-            parts.Push("skip=" + m.top.pageOffset.ToStr())
+            ' Stremio only sends skip to catalogs whose manifest declares it
+            ' (stremio-core catalogs_with_extra.rs checks the catalog's extra
+            ' props before adding it). An undeclared extra is rejected by some
+            ' add-ons - the official Trakt Integration answers 404 for
+            ' /recommendations/skip=0.json but 200 for /recommendations.json.
+            if m.top.supportsPagination then parts.Push("skip=" + m.top.pageOffset.ToStr())
             answer = catalog.Catalog(m.top.addonAddress, m.top.metaType, m.top.catalogId, parts.Join("&"), m.top.supportsPagination)
             result.ok = answer.ok
             result.error = answer.error

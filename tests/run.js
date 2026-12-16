@@ -4267,6 +4267,9 @@ function checkDiscoverSourcesContract() {
     if (!/m\.top\.supportsPagination/.test(task) || !/m\.top\.supportsPagination\)/.test(task)) {
         err('DiscoverLoaderTask.brs does not pass pagination capability to CatalogStore');
     }
+    if (!/if m\.top\.supportsPagination then parts\.Push\("skip="/.test(task)) {
+        err('DiscoverLoaderTask.brs appends skip= to catalogs that never declared it — Stremio only sends it to catalogs with a skip extra, and some add-ons 404 on the undeclared route');
+    }
 
     if (!/for each addon in m\.top\.addons/.test(sourcesTask)) {
         err('CatalogSourcesTask.brs does not walk m.top.addons');
