@@ -51,6 +51,8 @@ async function writeCombinedScript() {
         'tests/playbackstore.test.brs',
         'tests/subtitlesstore.test.brs',
         'tests/subtitlecues.test.brs',
+        'source/util/Tracking.brs',
+        'tests/tracking.test.brs',
         'source/util/SubtitleSync.bs',
         'tests/subtitlesync.test.brs',
         'tests/subtitlesession.test.brs',
@@ -140,6 +142,51 @@ const transpiled = [
     path.join(stagingDir, 'source', 'util', 'CaptionStyle.brs'),
     path.join(stagingDir, 'source', 'util', 'SubtitleSession.brs')
 ];
+
+function checkTrackingAddonContract() {
+    const fs = require('fs');
+    const read = (f) => fs.readFileSync(path.join(projectRoot, f), 'utf8');
+    const code = (src) => src.split('\n').map((line) => line.split("'")[0]).join('\n');
+    let ok = true;
+    const err = (m) => { console.error(m); ok = false; };
+
+    const playerXml = read('components/PlayerScreen.xml');
+    const player = code(read('components/PlayerScreen.brs'));
+    const taskXml = read('components/TrackingEventTask.xml');
+    const task = code(read('components/TrackingEventTask.brs'));
+    const helper = code(read('source/util/Tracking.brs'));
+
+    if (!/pkg:\/source\/util\/Tracking\.brs/.test(playerXml)) {
+        err('PlayerScreen.xml does not include Tracking.brs — the tracking URL helpers resolve to invalid per component');
+    }
+    if (!/TrackingPlayerUrl\(/.test(helper) || !/\/player\//.test(helper) || !/TrackingLibraryUrl\(/.test(helper) || !/\/library\//.test(helper)) {
+        err('Tracking.brs no longer builds the Stremio player/library event routes');
+    }
+    // Player events must follow the real Video state, and a closing player must
+    // send stop while position/duration are still readable.
+    if (!/TrackingActionForVideoState\(state\)/.test(player) || !/DispatchPlayerEvent\(trackingAction\)/.test(player)) {
+        err('PlayerScreen does not map Video state changes to tracking player events');
+    }
+    if (!/function OnExit\(\) as void[\s\S]*?DispatchPlayerEvent\("stop", true\)[\s\S]*?end function/.test(player)) {
+        err('PlayerScreen.OnExit does not send the tracking stop event');
+    }
+    if (!/request = "commitSeek"[\s\S]*?DispatchPlayerEvent\("start", true\)/.test(player)) {
+        err('PlayerScreen does not re-send the current tracking state after a seek');
+    }
+    // Only add-ons that actually declare the player resource and match the
+    // video may be asked, and delivery must be an off-thread, reaped task.
+    if (!/AddonsSupportsResource",[^\n]*"player"/.test(player) || !/AddonsGetAll"/.test(player)) {
+        err('PlayerScreen does not filter tracking events by the addon player resource');
+    }
+    if (!/AsyncTask_Launch\(m\.top, "TrackingEventTask"/.test(player) ||
+        !/sub onTrackingEventResult\(\)[\s\S]*?AsyncTask_Reap\(task, m\.top, false\)/.test(player)) {
+        err('PlayerScreen does not deliver tracking events through a reaped TrackingEventTask');
+    }
+    if (!/pkg:\/source\/stores\/Transport\.bs/.test(taskXml) || !/Transport\(\)/.test(task) || !/\.Get\(url\)/.test(task)) {
+        err('TrackingEventTask does not deliver events over Transport GET');
+    }
+    return ok;
+}
 
 function checkDeferredVideoPlayContract() {
     const fs = require('fs');
@@ -6611,6 +6658,7 @@ async function main() {
     // silently no-op on device. Guard the contract here.
     if (!checkDirectPlayContract()) process.exit(1);
     if (!checkPlaybackProxyHeadersContract()) process.exit(1);
+    if (!checkTrackingAddonContract()) process.exit(1);
     if (!checkDeprecatedApisContract()) process.exit(1);
     if (!checkCustomSubtitleRendererContract()) process.exit(1);
     if (!checkDeferredVideoPlayContract() || !checkScreenRuntimeHazards() || !checkScreenContract() || !checkScreensHidden() || !checkTileContract() || !checkPosterStatusContract() || !checkPosterFallbackContract() || !checkNoDuplicateScripts() || !checkStoreHandoffContract() || !checkLibraryCodecContract() || !checkMainSceneContract() || !checkSessionAuthorityContract() || !checkStremioProvisioningContract() || !checkAddonOrderingContract() || !checkAddonSyncTaskContract() || !checkStreamResolveTaskContract() || !checkEngineWarmupContract() || !checkTransportRetryContract() || !checkStaggeredSyncContract() || !checkNetDiagContract() || !checkDeviceCapContract() || !checkCodecPlaybackContract() || !checkHomeCatalogStalenessContract() || !checkTaskTeardownContract() || !checkHomeCatalogResultsAreIncremental() || !checkStopSignalContract() || !checkSubtitleMergeContract() || !checkWatchStatePushContract() || !checkHomeScreenContract() || !checkFilterBarContract() || !checkLibraryScreenContract() || !checkLibraryPutTaskContract() || !checkAddonsWriteTaskContract() || !checkLogoutTaskContract() || !checkSettingsPushContract() || !checkSettingsSectionsContract() || !checkTorrentProfileContract() || !checkCacheSizeContract() || !checkThemeContract() || !checkPosterScalingContract() || !checkPosterLoadSizePolicy() || !checkCompanionQrContract() || !checkSetupServerContract() || !checkDetailsMetaTypeContract() || !checkStreamFormatQueryContract() || !checkChannelCwPolicyContract() || !checkStreamTypeGateContract() || !checkDiscoverSourcesContract() || !checkMultiAddonSearchContract() || !checkStringMethodContract() || !checkMetaFieldCoercionContract() || !checkStringOfContract() || !checkI18nContract() || !checkNoUntranslatedLiterals() || !checkEpisodeSeriesBatchContract() || !checkStoreAddonValueContract() || !checkAddonJsonContract() || !checkSubtitlePlayGateContract() || !checkPreVideoIndicatorContract() || !checkPreVideoWaitLabelContract() || !checkNativeBufferingSuppressionContract() || !checkImageProxyDisabled()) {
