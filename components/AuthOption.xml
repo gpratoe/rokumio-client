@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="AuthOption" extends="Group">
+    <!-- One action on the auth gate: a rounded plate with a single label.
+         Two variants share this component - the primary login button and the
+         muted guest button - chosen from itemContent.id, which AuthScreen
+         fills with the row action. The longer explanation lives on the
+         detail panel, not in the button. -->
+    <interface>
+        <field id="itemContent" type="node" />
+        <field id="itemHasFocus" type="boolean" />
+    </interface>
+
+    <script type="text/brightscript" uri="pkg:/components/AuthOption.brs" />
+    <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
+
+    <children>
+        <Rectangle id="border" />
+        <Rectangle id="face" />
+        <Label id="title" font="font:MediumBoldSystemFont" vertAlign="center" />
+    </children>
+</component>

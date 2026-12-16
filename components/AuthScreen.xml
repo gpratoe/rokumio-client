@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="AuthScreen" extends="Screen">
     <!-- First-run / post-logout decision screen: browse as a guest or log in
-         with Stremio. A two-row PrefRow list; OK publishes a pushRequest the
-         Scene routes. "Continue as guest" lands in Stage 1; "Log in with
-         Stremio" is wired once the link-code flow exists. -->
+         with Stremio. A centered stack (brand lockup, tagline, two action
+         cards). OK publishes a pushRequest the Scene routes. Back is swallowed
+         so the gate cannot be bypassed. -->
     <interface>
         <!-- The one action AuthScreen reports upward: a choice request the
              Scene routes. -->
@@ -23,31 +23,29 @@
 
     <children>
         <Rectangle id="authBg" width="1920" height="1080" color="0x0" />
-        <Label
-            id="authTitle"
-            translation="[80, 340]"
-            width="1760"
-            height="70"
-            text="Rokumio"
-            font="font:LargeBoldSystemFont" />
-        <Label
-            id="authSub"
-            translation="[80, 420]"
-            width="1760"
-            height="60"
-            text="Browse as a guest, or log in with Stremio to sync your add-ons and library"
-            font="font:MediumSystemFont" />
 
-        <RowList
-            id="authList"
-            translation="[80, 500]"
-            numRows="2"
-            itemSize="[1000, 118]"
-            itemSpacing="[0, 8]"
-            rowItemSize="[[1000, 110]]"
-            showRowLabel="[false]"
-            drawFocusFeedback="true"
-            itemComponentName="PrefRow"
-            vertFocusAnimationStyle="floatingFocus"/>
+        <!-- 720-wide column centered on 1920: x = (1920 - 720) / 2. -->
+        <Group id="authStack" translation="[600, 0]">
+            <Poster
+                id="brandLogo"
+                uri="pkg:/images/logo_expanded.png"
+                translation="[206, 300]"
+                width="308"
+                height="64"
+                loadWidth="308"
+                loadHeight="64"
+                loadDisplayMode="scaleToFit" />
+            <Label
+                id="authTagline"
+                translation="[0, 388]"
+                width="720"
+                height="36"
+                horizAlign="center"
+                vertAlign="center"
+                font="font:SmallSystemFont" />
+
+            <AuthOption id="loginCard" translation="[0, 548]" />
+            <AuthOption id="guestCard" translation="[0, 664]" />
+        </Group>
     </children>
 </component>
