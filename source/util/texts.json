@@ -335,6 +335,7 @@
         },
         "auth": {
             "subtitle": "Browse as a guest, or log in with Stremio to sync your add-ons and library",
+            "tagline": "Your Stremio library, on your TV",
             "continueGuest": "Continue as guest",
             "continueGuestValue": "Browse without an account",
             "loginStremio": "Log in with Stremio",
@@ -719,6 +720,7 @@
         },
         "auth": {
             "subtitle": "Explora como invitado, o inicia sesión con Stremio para sincronizar tus add-ons y tu biblioteca",
+            "tagline": "Tu biblioteca de Stremio, en tu TV",
             "continueGuest": "Continuar como invitado",
             "continueGuestValue": "Explora sin cuenta",
             "loginStremio": "Iniciar sesión con Stremio",

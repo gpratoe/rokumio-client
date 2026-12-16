@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="LinkStremioScreen" extends="Screen">
-    <!-- Link-code pairing screen: a centered column that shows the QR code,
-         the scan URL in accent green and a countdown to the pairing deadline
-         while the user completes pairing on their phone. A spinner covers the
-         QR fetch; "Request new code" restarts the flow. Publishes cancelLogin
-         on Back and completeLogin when the task succeeds. -->
+    <!-- Link-code pairing screen, in the same language as the auth gate:
+         black stage, brand lockup, one focal QR and a quiet footer. The
+         countdown lives in the top-right corner so the code itself stays the
+         only thing in the middle. Publishes cancelLogin on Back and
+         completeLogin when the task succeeds. -->
     <interface>
         <field id="pushRequest" type="assocarray" alwaysNotify="true" />
         <field id="taskNode" type="node" value="" />
@@ -21,57 +21,119 @@
     <children>
         <Rectangle id="pairBg" width="1920" height="1080" color="0x0" />
 
-        <!-- The full-width vertical group centers every child by its own
-             measured size, so wider translations stay centered with no manual
-             math. Starts hidden; ShowLink flips it on as soon as the scan URL
-             arrives, which is deliberately NOT gated on the QR image: a slow or
-             failed PNG must not hold the screen behind a spinner.
-             No width here: LayoutGroup has no such field, and feeding the
-             attribute produced a group whose children were laid out at a
-             broken extent — Labels still painted their glyphs, the Poster
-             painted nothing. That is why only the QR was missing. -->
-        <LayoutGroup
-            id="pairColumn"
-            layoutDirection="vert"
-            horizAlignment="center"
-            itemSpacings="[24]"
-            translation="[960, 150]"
-            visible="false">
+        <!-- Loading pose: the app's own logo spinning while the pairing code
+             is fetched. Same mark and motion as the player's no-logo spinner. -->
+        <Group id="pairLoading" translation="[0, 0]">
+            <Poster
+                id="pairSpinner"
+                uri="pkg:/images/logo.png"
+                translation="[912, 476]"
+                width="96"
+                height="64"
+                scaleRotateCenter="[48, 32]"
+                opacity="0.9" />
+            <Animation id="pairSpinnerAnim" duration="1.0" repeat="true">
+                <FloatFieldInterpolator
+                    fieldToInterp="pairSpinner.rotation"
+                    key="[0.0, 1.0]"
+                    keyValue="[0.0, 6.283185]" />
+            </Animation>
+        </Group>
+
+        <!-- Full-width column so text labels can use the whole screen and
+             never need to truncate. Each label centers its own text. -->
+        <Group id="pairColumn" translation="[0, 0]" visible="false">
+            <Poster
+                id="pairLogo"
+                uri="pkg:/images/logo_expanded.png"
+                translation="[806, 90]"
+                width="308"
+                height="64"
+                loadWidth="308"
+                loadHeight="64"
+                loadDisplayMode="scaleToFit" />
             <Label
                 id="pairTitle"
-                text="Link Rokumio to your Stremio account"
-                font="font:LargeBoldSystemFont" />
+                translation="[0, 176]"
+                width="1920"
+                height="80"
+                wrap="true"
+                maxLines="2"
+                horizAlign="center"
+                vertAlign="center"
+                font="font:MediumBoldSystemFont" />
             <Poster
                 id="pairQr"
-                width="360"
-                height="360" />
+                translation="[760, 272]"
+                width="400"
+                height="400" />
             <Label
                 id="pairQrFallback"
-                width="700"
-                height="40"
+                translation="[0, 442]"
+                width="1920"
+                height="60"
+                wrap="true"
+                maxLines="2"
                 horizAlign="center"
-                text="QR code unavailable — use the link below"
-                font="font:MediumSystemFont"
+                vertAlign="center"
+                font="font:SmallSystemFont"
                 visible="false" />
+
+            <!-- The link line is the one piece the user may have to read
+                 character by character, so it gets the full width. -->
             <MultiStyleLabel
-                id="pairStep1Line" />
+                id="pairStep1Line"
+                translation="[100, 706]"
+                width="1720"
+                height="84"
+                wrap="true"
+                horizAlign="center"
+                vertAlign="top" />
             <Label
                 id="pairStep2"
-                text="2 - Log in to your Stremio account"
+                translation="[100, 794]"
+                width="1720"
+                height="44"
+                wrap="true"
+                maxLines="2"
+                horizAlign="center"
+                vertAlign="top"
                 font="font:MediumSystemFont" />
+
+            <!-- Countdown parked in the corner: related to the code, not part
+                 of the instruction flow. -->
             <Label
                 id="pairTimer"
-                text="Code expires in 5:00"
+                translation="[1500, 40]"
+                width="360"
+                height="30"
+                horizAlign="right"
+                vertAlign="center"
                 font="font:SmallSystemFont" />
+
+            <!-- The OK hint is a real button: a rounded accent plate with
+                 the label on top. The screen holds the focus, so the plate is
+                 always in its pressed-ready state. -->
+            <Rectangle id="pairRefreshPlate" translation="[700, 892]" width="520" height="60" />
             <Label
                 id="pairRefreshHint"
-                text="Press OK to get a new code"
-                font="font:MediumSystemFont" />
+                translation="[700, 892]"
+                width="520"
+                height="60"
+                horizAlign="center"
+                vertAlign="center"
+                font="font:MediumBoldSystemFont" />
             <Label
                 id="pairStatus"
-                text=""
-                font="font:MediumSystemFont" />
-        </LayoutGroup>
+                translation="[0, 966]"
+                width="1920"
+                height="64"
+                wrap="true"
+                maxLines="2"
+                horizAlign="center"
+                vertAlign="top"
+                font="font:SmallSystemFont" />
+        </Group>
 
         <Timer id="pairTicker" duration="1" repeat="true" />
     </children>
