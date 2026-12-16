@@ -22,19 +22,33 @@ sub init()
     m.step1Label = m.top.FindNode("pairStep1Line")
     m.timerLabel = m.top.FindNode("pairTimer")
     m.statusLabel = m.top.FindNode("pairStatus")
+    m.refreshPlate = m.top.FindNode("pairRefreshPlate")
+    m.refreshHint = m.top.FindNode("pairRefreshHint")
+    m.loadingGroup = m.top.FindNode("pairLoading")
+    m.spinnerAnim = m.top.FindNode("pairSpinnerAnim")
     m.ticker = m.top.FindNode("pairTicker")
 
     t = Theme()
-    m.titleLabel.color = t.accent
+    m.titleLabel.color = t.textPrimary
     m.qrFallback.color = t.textSecondary
+    ' One type scale: steps share the same font and body color, the link is
+    ' the only accent inside them.
     m.step1Label.drawingStyles = {
-        default: { fontUri: "font:MediumSystemFont", color: t.textWhite }
+        default: { fontUri: "font:MediumSystemFont", color: t.textPrimary }
         link: { fontUri: "font:MediumSystemFont", color: t.accent }
     }
-    m.top.FindNode("pairStep2").color = t.textWhite
+    m.top.FindNode("pairStep2").color = t.textPrimary
     m.timerLabel.color = t.textSecondary
-    m.top.FindNode("pairRefreshHint").color = t.accent
+    m.refreshHint.color = t.textPrimary
     m.statusLabel.color = t.textSecondary
+    if m.refreshPlate <> invalid
+        m.refreshPlate.color = t.tileFace
+        refreshEffect = RoundedEffect(32, 2)
+        if refreshEffect <> invalid and m.refreshPlate.HasField("effect")
+            m.refreshPlate.effect = refreshEffect
+            if refreshEffect.HasField("borderColor") then refreshEffect.borderColor = t.borderSoft
+        end if
+    end if
 
     ' The screen group itself takes focus at push (all its focusable children
     ' start inside the hidden column), which puts this subtree in the Roku focus
@@ -60,7 +74,8 @@ function OnEnter(params as object) as void
     m.top.FindNode("pairStep2").text = Lang("link", "step2")
     m.top.FindNode("pairQrFallback").text = Lang("link", "qrUnavailable")
     m.top.FindNode("pairTimer").text = Lang("link", "expiresDefault")
-    m.top.FindNode("pairRefreshHint").text = Lang("link", "newCodeHint")
+    m.refreshHint.text = Lang("link", "newCodeHint")
+    LayoutRefreshButton()
     ' The step-1 line is "<prefix><link>" — the prefix is a word of the table,
     ' and the table is only loaded now, so it is read here.
     m.STEP1_PREFIX = Lang("link", "step1Prefix")
@@ -124,6 +139,8 @@ end sub
 sub ResetUI()
     m.refreshing = false
     m.column.visible = false
+    if m.loadingGroup <> invalid then m.loadingGroup.visible = true
+    if m.spinnerAnim <> invalid then m.spinnerAnim.control = "start"
     m.qrPoster.uri = ""
     ' onQrLoadStatus hides the poster when an image fails. ResetUI has to put it
     ' back: without this, one failed fetch left the poster hidden for the rest of
@@ -133,7 +150,9 @@ sub ResetUI()
     m.qrFallback.visible = false
     m.currentLink = invalid
     m.step1Label.text = m.STEP1_PREFIX
-    m.statusLabel.text = "..."
+    ' No placeholder ellipsis: an empty line is quieter and never reads as
+    ' truncated text.
+    m.statusLabel.text = ""
     m.timerLabel.visible = true
     StopCountdown()
 end sub
@@ -202,6 +221,8 @@ end sub
 ' settled task result) may race; the first one wins.
 sub Reveal()
     if m.column.visible then return
+    if m.loadingGroup <> invalid then m.loadingGroup.visible = false
+    if m.spinnerAnim <> invalid then m.spinnerAnim.control = "stop"
     m.column.visible = true
 end sub
 
@@ -247,6 +268,55 @@ sub UpdateTimerLabel()
     minutes = Int(m.countdownSeconds / 60)
     seconds = m.countdownSeconds mod 60
     m.timerLabel.text = Fill(Lang("link", "expiresIn"), { time: minutes.ToStr() + ":" + Pad2(seconds) })
+end sub
+
+' The Effect node only exists on newer firmware; guarded so older devices
+' simply paint the flat plate. Same pattern as the auth cards.
+function RoundedEffect(radius as integer, borderWidth = 0 as integer) as dynamic
+    effect = invalid
+    try
+        effectType = "Eff" + "ect"
+        effect = CreateObject("roSGNode", effectType)
+        if effect = invalid then return invalid
+        if effect.HasField("supported") and not effect.supported then return invalid
+        if effect.HasField("borderRadius") then effect.borderRadius = [radius]
+        if effect.HasField("borderWidth") then effect.borderWidth = borderWidth
+    catch e
+        return invalid
+    end try
+    return effect
+end function
+
+' The button hugs its label: measure the text, then size the plate with equal
+' padding on both sides. A fixed plate width truncated longer translations.
+sub LayoutRefreshButton()
+    if m.refreshHint = invalid or m.refreshPlate = invalid then return
+    m.refreshHint.width = 0
+    m.refreshHint.height = 64
+    textWidth = 0
+    try
+        rect = m.refreshHint.boundingRect()
+        if rect <> invalid and rect.width <> invalid then textWidth = Int(rect.width)
+    catch e
+        textWidth = 0
+    end try
+    if textWidth <= 0 then textWidth = Len(m.refreshHint.text) * 14
+
+    padding = 96
+    plateWidth = textWidth + padding * 2
+    if plateWidth < 360 then plateWidth = 360
+    if plateWidth > 1720 then plateWidth = 1720
+    x = Int((1920 - plateWidth) / 2)
+
+    m.refreshPlate.translation = [x, 892]
+    m.refreshPlate.width = plateWidth
+    m.refreshPlate.height = 64
+    m.refreshHint.translation = [x, 892]
+    m.refreshHint.width = plateWidth
+    m.refreshHint.height = 64
+    ' Center the glyphs in the pill on both axes.
+    m.refreshHint.horizAlign = "center"
+    m.refreshHint.vertAlign = "center"
 end sub
 
 function Pad2(value as integer) as string
