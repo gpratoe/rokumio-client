@@ -334,6 +334,14 @@ function checkDeprecatedApisContract() {
     if (/InitClientCertificates\s*\(/.test(read('source/util/ImageCacheRuntime.brs'))) {
         err('ImageCacheRuntime.brs calls the deprecated InitClientCertificates() — remove it (server verification only needs SetCertificatesFile)');
     }
+
+    // roUrlTransfer rejects URLs with raw characters like "|"; the one place
+    // that hands it a URL must encode first.
+    const transport = read('source/stores/Transport.bs');
+    if (!/transfer\.SetUrl\(m\._encodeUrl\(request\.url\)\)/.test(transport) ||
+        !/function TransportEncodeUrl\(url as dynamic\) as string/.test(transport)) {
+        err('Transport hands roUrlTransfer a raw URL — unsafe add-on config characters would fail the request');
+    }
     return ok;
 }
 

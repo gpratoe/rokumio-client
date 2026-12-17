@@ -69,6 +69,55 @@ function TransportRetryBackoffMs(attempt as integer) as integer
     return TRANSPORT_RETRY_BACKOFF_MS * attempt
 end function
 
+' Percent-encode the characters roUrlTransfer refuses (or mangles) in a URL:
+' spaces, "|", quotes, backslash, caret, backtick, braces and control chars.
+' RFC 3986 unreserved and reserved delimiters pass through, and an existing
+' valid %HH escape is kept as-is so an already-encoded address is not
+' double-encoded. Add-on config segments routinely carry such characters, and
+' one bad character used to fail the install (and every later request).
+function TransportEncodeUrl(url as dynamic) as string
+    if url = invalid then return ""
+    value = url.ToStr()
+    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;="
+    hex = "0123456789ABCDEF"
+    out = ""
+    i = 0
+    while i < value.Len()
+        ch = value.Mid(i, 1)
+        if ch = "%"
+            triplet = ""
+            if i + 2 < value.Len()
+                h1 = value.Mid(i + 1, 1)
+                h2 = value.Mid(i + 2, 1)
+                if Instr(1, "0123456789abcdefABCDEF", h1) > 0 and Instr(1, "0123456789abcdefABCDEF", h2) > 0
+                    triplet = value.Mid(i, 3)
+                end if
+            end if
+            if triplet <> ""
+                out = out + triplet
+                i = i + 3
+            else
+                out = out + "%25"
+                i = i + 1
+            end if
+        else if allowed.InStr(ch) >= 0
+            out = out + ch
+            i = i + 1
+        else
+            byte = Asc(ch)
+            if byte > 255
+                ' Multi-byte character: leave it for the platform rather than
+                ' emitting a broken single-byte escape.
+                out = out + ch
+            else
+                out = out + "%" + hex.Mid(Int(byte / 16), 1) + hex.Mid(byte mod 16, 1)
+            end if
+            i = i + 1
+        end if
+    end while
+    return out
+end function
+
 ' The real client. Serializes a body assocarray to JSON and issues a blocking
 ' GET or POST over roUrlTransfer. The transfer runs async and Wait parks this
 ' thread until its roUrlEvent lands: the synchronous GetToString/PostFromString
@@ -118,6 +167,9 @@ function CreateSyncHttpClient() as object
     client._retryable = function(status as integer) as boolean
         return TransportFailureIsRetryable(status)
     end function
+    client._encodeUrl = function(url as dynamic) as string
+        return TransportEncodeUrl(url)
+    end function
     client._retryAfter = function(attempt as integer) as integer
         ' The jitter is added HERE rather than inside TransportRetryBackoffMs
         ' because that file-scope function is exercised by the brs interpreter,
@@ -138,7 +190,12 @@ function CreateSyncHttpClient() as object
     client._attempt = function(request as object) as object
         result = { ok: false, status: 0, body: "", responseHeaders: {}, error: "" }
         transfer = CreateObject("roUrlTransfer")
-        transfer.SetUrl(request.url)
+        ' roUrlTransfer wants a legal URL: encode the characters it rejects
+        ' before handing it over, and treat a refusal as the request failure.
+        if not transfer.SetUrl(m._encodeUrl(request.url))
+            result.error = "invalid url"
+            return result
+        end if
         if request.headers <> invalid then transfer.SetHeaders(request.headers)
         transfer.RetainBodyOnError(true)
         port = CreateObject("roMessagePort")
