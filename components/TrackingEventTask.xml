@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="TrackingEventTask" extends="Task">
+    <!-- Fire-and-forget delivery of tracking add-on events (Stremio "player" /
+         "library" resources). Each URL is a GET whose response body the
+         protocol says the client ignores; the task only reports how many
+         requests were answered so a failure is visible in the console. -->
+    <interface>
+        <field id="urls" type="array" />
+        <field id="result" type="assocarray" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/stores/Transport.bs" />
+    <script type="text/brightscript" uri="pkg:/components/TrackingEventTask.brs" />
+</component>

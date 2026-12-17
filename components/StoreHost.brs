@@ -426,8 +426,8 @@ function LibraryMarkUpToWatched(metaId as dynamic, orderedEpisodeIds as object, 
 end function
 
 ' library.MarkWatchedIfFinished
-function LibraryMarkWatchedIfFinished(metaId as dynamic, videoId as dynamic, position as integer, duration as integer) as void
-    m.stores.library.MarkWatchedIfFinished(StringOf(metaId), StringOf(videoId), position, duration)
+function LibraryMarkWatchedIfFinished(metaId as dynamic, videoId as dynamic, position as integer, duration as integer) as boolean
+    return m.stores.library.MarkWatchedIfFinished(StringOf(metaId), StringOf(videoId), position, duration)
 end function
 
 ' library.ProgressFraction

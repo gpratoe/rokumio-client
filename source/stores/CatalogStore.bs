@@ -92,7 +92,12 @@ class CatalogStore
             return result
         end if
 
-        url = m.transport.EndpointUrl(addonAddress, "/catalog/" + metaType + "/" + catalogId + "/" + extra + ".json")
+        ' With no extra args the protocol path is /catalog/{type}/{id}.json -
+        ' no trailing slash. Appending "/" + extra unconditionally produced
+        ' /catalog/movie/history/.json, which add-ons answer with 404.
+        catalogPath = "/catalog/" + metaType + "/" + catalogId
+        if extra <> "" then catalogPath = catalogPath + "/" + extra
+        url = m.transport.EndpointUrl(addonAddress, catalogPath + ".json")
         response = m.transport.Get(url)
 
         ' Cinemeta's CDN sometimes wraps a real payload in a gateway status

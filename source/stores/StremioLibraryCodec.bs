@@ -39,9 +39,11 @@ class StremioLibraryCodec
     ' the API returned.
     '
     ' Continue watching: timeOffset > 0 && type != "other" && (!removed || temp).
-    ' Saved: removed == false && temp == false. Position/duration are the raw ms
-    ' values — the player tracks time in milliseconds too, so no conversion.
-    '
+    ' Saved: removed == false && temp == false. Stremio stores timeOffset and
+    ' duration in MILLISECONDS, while the Roku player reports SECONDS, so the
+    ' boundary converts: ms in, seconds out (and back in BuildWatchStateItem).
+    ' Feeding ms to the player as seconds put resume points at the end of the
+    ' video.
     ' The account watched layer rides on the same item's state: flaggedWatched
     ' (an explicit "mark all watched" toggle) or timesWatched means the whole
     ' item is watched on the account; timeOffset > 0 means it is in progress;
@@ -70,8 +72,10 @@ class StremioLibraryCodec
         bitfield = ""
         state = item.state
         if state <> invalid and Type(state) = "roAssociativeArray"
-            if state.timeOffset <> invalid then position = state.timeOffset
-            if state.duration <> invalid then duration = state.duration
+            ' Stremio's ms -> the player's seconds. Val tolerates a numeric or
+            ' string field and answers 0 for anything unusable.
+            if state.timeOffset <> invalid then position = Int(Val(state.timeOffset.ToStr()) / 1000)
+            if state.duration <> invalid then duration = Int(Val(state.duration.ToStr()) / 1000)
             if state.video_id <> invalid and state.video_id <> "" then videoId = state.video_id
             if state.flaggedWatched <> invalid and state.flaggedWatched > 0 then watchedFlag = true
             if state.timesWatched <> invalid and state.timesWatched > 0 then watchedFlag = true
@@ -232,8 +236,9 @@ class StremioLibraryCodec
 
         item = m.ResolveLibraryItem(library, metaId, now, identity)
         item.state.video_id = videoId
-        item.state.timeOffset = position
-        item.state.duration = duration
+        ' The player's seconds -> Stremio's milliseconds.
+        item.state.timeOffset = Int(position) * 1000
+        item.state.duration = Int(duration) * 1000
         item.state.lastWatched = now
         item._mtime = now
 

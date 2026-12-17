@@ -143,6 +143,14 @@ sub init()
     ' can reapply them: a header-gated stream reopened without them answers
     ' 401/403 and the recovery turns into a failure.
     m.playbackHeaders = {}
+    ' Tracking add-ons (Trakt and friends): one delivery task at a time, with a
+    ' queue for events that arrive while it runs.
+    m.trackingTask = invalid
+    m.trackingQueue = []
+    m.lastTrackingAction = ""
+    m.lastTrackingTimeMs = -1
+    ' A video that ended on its own is not a "player closed early" stop.
+    m.trackingEnded = false
     ' Set for real the moment a play asks to play, it is the flag that makes the
     ' "never write track arrays onto a playing node" rule enforceable: the drain
     ' only ever applies to a node that has not played yet. Reset per play in
@@ -215,6 +223,9 @@ function OnEnter(params as object) as void
     ' to happen HERE and not in StartPlayback: StartSubtitles runs from this
     ' function, before the resolve returns, and would already be refused.
     m.playStarted = false
+    m.lastTrackingAction = ""
+    m.lastTrackingTimeMs = -1
+    m.trackingEnded = false
     SetupTorrentStats(params)
     ' The status line is cleared here, not left to the first onVideoStateChanged.
     ' "playing" is the only branch that clears it (see below), and a stream that
@@ -2026,6 +2037,8 @@ sub onPlaybackControlsRequest()
                 m.video.control = "resume"
                 ShowPlaybackFeedback(true)
             end if
+            ' A seek re-sends the current state with the new time.
+            DispatchPlayerEvent("start", true)
         end if
     else if request = "pause"
         if m.video <> invalid
@@ -2043,6 +2056,7 @@ sub onPlaybackControlsRequest()
                 m.video.control = "pause"
                 ShowPlaybackFeedback(false)
             end if
+            DispatchPlayerEvent("pause", true)
         end if
     else if request = "resumeWithControls"
         if m.video <> invalid
@@ -2879,6 +2893,102 @@ sub ApplyPlaybackHeaders(requestHeaders as dynamic)
     end try
 end sub
 
+' Tracking add-ons (Trakt and friends) declare the "player" resource and
+' receive the user's playback activity as GET events; the response body is
+' ignored. Deliver off the UI thread so a dead tracking service can never
+' affect playback.
+'
+' The event is skipped when nothing meaningful changed: the Video state
+' observer can fire the same state twice, and a seek re-sends the current
+' state explicitly with force = true.
+sub DispatchPlayerEvent(action as string, force = false as boolean)
+    if action = "" then return
+    if m.stores = invalid or m.playParams = invalid then return
+    videoId = PlayParamText("videoId")
+    if videoId = "" then return
+    contentType = PlayContentType()
+
+    positionMs = Int(CurrentVideoPosition() * 1000)
+    if positionMs < 0 then positionMs = 0
+    durationMs = 0
+    if m.video <> invalid and m.video.duration <> invalid then durationMs = Int(m.video.duration * 1000)
+    if durationMs < 0 then durationMs = 0
+
+    if not force and action = m.lastTrackingAction and Abs(positionMs - m.lastTrackingTimeMs) < 1000 then return
+    m.lastTrackingAction = action
+    m.lastTrackingTimeMs = positionMs
+
+    EnqueueTrackingUrls("player", contentType, videoId, action, positionMs, durationMs, "")
+end sub
+
+' A library event for the item being played (a watched/unwatched flip, for
+' instance). Stremio sends these to tracking add-ons when the library item's
+' watched state changes; the id is the meta id and videoId names the video.
+sub DispatchLibraryEvent(action as string, videoId as string)
+    if action = "" then return
+    if m.stores = invalid or m.playParams = invalid then return
+    metaId = PlayParamText("metaId")
+    if metaId = "" then return
+    EnqueueTrackingUrls("library", PlayContentType(), metaId, action, 0, 0, videoId)
+end sub
+
+function PlayParamText(name as string) as string
+    if m.playParams = invalid then return ""
+    value = invalid
+    if name = "videoId" then value = m.playParams.videoId
+    if name = "metaId" then value = m.playParams.metaId
+    if name = "metaType" then value = m.playParams.metaType
+    if value = invalid then return ""
+    return value.ToStr().Trim()
+end function
+
+function PlayContentType() as string
+    contentType = PlayParamText("metaType")
+    if contentType <> "" then return contentType
+    return "movie"
+end function
+
+' Ask every installed add-on that declares `resource` for this item, exactly
+' like Stremio's AggrRequest::AllOfResource(path).plan(addons).
+sub EnqueueTrackingUrls(resource as string, contentType as string, resourceId as string, action as string, positionMs as integer, durationMs as integer, videoId as string)
+    addons = m.stores.addons.callFunc("AddonsGetAll")
+    if addons = invalid then return
+    for each addon in addons
+        address = ""
+        if addon.address <> invalid then address = addon.address.ToStr()
+        if address = "" then continue for
+        if not m.stores.addons.callFunc("AddonsSupportsResource", addon.resources, addon.types, addon.idPrefixes, resource, contentType, resourceId) then continue for
+        url = ""
+        if resource = "player"
+            url = TrackingPlayerUrl(address, contentType, resourceId, action, positionMs, durationMs)
+        else
+            url = TrackingLibraryUrl(address, contentType, resourceId, action, videoId)
+        end if
+        if url <> "" then m.trackingQueue.Push(url)
+    end for
+    PumpTrackingEvents()
+end sub
+
+sub PumpTrackingEvents()
+    if m.trackingTask <> invalid then return
+    if m.trackingQueue = invalid or m.trackingQueue.Count() = 0 then return
+    urls = m.trackingQueue
+    m.trackingQueue = []
+    try
+        m.trackingTask = AsyncTask_Launch(m.top, "TrackingEventTask", "onTrackingEventResult", { urls: urls }, "trackingEventTask")
+    catch e
+        print "[tracking] launch failed: " ; e.message
+        m.trackingTask = invalid
+    end try
+end sub
+
+sub onTrackingEventResult()
+    task = m.trackingTask
+    m.trackingTask = invalid
+    if task <> invalid then AsyncTask_Reap(task, m.top, false)
+    PumpTrackingEvents()
+end sub
+
 ' The deferred half of StartPlayback, and where playback waits for captions.
 '
 ' The hold: while this play's subtitle drain can still deliver, the kick re-arms
@@ -2935,6 +3045,11 @@ sub onVideoStateChanged()
     state = m.video.state
     if state = invalid then return
     if m.playbackControls <> invalid then m.playbackControls.videoPlaying = (state = "playing")
+    ' Tracking add-ons hear start/pause; stop is sent on exit, and only when
+    ' the video did not end on its own (Stremio's playback_started && !ended).
+    if state = "finished" then m.trackingEnded = true
+    trackingAction = TrackingActionForVideoState(state)
+    if trackingAction <> "" then DispatchPlayerEvent(trackingAction)
     ' A picker left over from a paused play must not outlive that play. Closing
     ' it here prevents a focused invisible Group from leaking into the next play.
     if state = "error" or state = "finished" or state = "stopped" then CloseSubtitlePicker()
@@ -3252,6 +3367,10 @@ end function
 ' node. Nothing is reaped: this screen and its node are static children of the
 ' Scene and survive the pop, so the next play re-arms them in CreateVideo.
 function OnExit() as void
+    ' Tell tracking add-ons the player is closing while position/duration are
+    ' still readable off the node - unless the video already ended, which is
+    ' not a stop event in Stremio's protocol.
+    if not m.trackingEnded then DispatchPlayerEvent("stop", true)
     CancelResolve()
     CancelSubtitles(true)
     CloseSubtitlePicker()
@@ -3376,7 +3495,10 @@ sub SavePosition()
     m.stores.library.callFunc("LibrarySetPosition", params.videoId, params.metaId, params.metaType, season, episode, name, poster, Int(position), Int(duration), posterShape)
     mid = ""
     if params.metaId <> invalid then mid = params.metaId
-    m.stores.library.callFunc("LibraryMarkWatchedIfFinished", mid, params.videoId, Int(position), Int(duration))
+    watchedNow = m.stores.library.callFunc("LibraryMarkWatchedIfFinished", mid, params.videoId, Int(position), Int(duration))
+    ' The watched flip is what Stremio reports to tracking add-ons as a
+    ' library event; this is the only place the player marks a video watched.
+    if watchedNow = true then DispatchLibraryEvent("watched", params.videoId)
     m.saved = true
     PublishWatchState()
 end sub

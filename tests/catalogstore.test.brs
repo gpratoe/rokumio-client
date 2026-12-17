@@ -505,3 +505,23 @@ sub Test_Catalog_KeepsPageAtCap()
     Harness_Equal(result.metas.Count(), 100, "full page kept")
     Harness_Equal(result.hasMore, true, "a non-empty skip-capable page keeps pagination")
 end sub
+
+sub Test_Catalog_EmptyExtraHasNoTrailingSlash()
+    Harness_Suite("CatalogStore omits the extra segment when there is none")
+    address = "https://www.strem.io/trakt/addon/abc"
+    script = [
+        {
+            method: "GET"
+            url: address + "/catalog/movie/history.json"
+            ok: true
+            status: 200
+            json: { metas: [] }
+            error: ""
+        }
+    ]
+    store = CatalogStore(ScriptedTransport(script))
+    result = store.Catalog(address, "movie", "history", "")
+
+    Harness_Ok(result.ok, "catalog without extra args ok")
+    Harness_Equal(store.transport.log[0].url, address + "/catalog/movie/history.json", "no slash before .json when extra is empty")
+end sub

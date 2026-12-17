@@ -11,6 +11,7 @@
 
     <script type="text/brightscript" uri="pkg:/components/LibraryWriteCoordinator.brs" />
     <script type="text/brightscript" uri="pkg:/source/core/AsyncTask.bs" />
+    <script type="text/brightscript" uri="pkg:/source/util/Tracking.brs" />
 
     <children>
         <!-- Defer watch-state writes one tick off the player's Video state

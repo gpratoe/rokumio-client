@@ -27,6 +27,10 @@ sub init()
     m.pendingWatchState = invalid
     m.pendingWatchedChange = invalid
     m.pendingLibraryChange = invalid
+    ' Tracking add-on events are delivered separately from the account push:
+    ' every user action queues its event, even when the push coalesces them.
+    m.trackingTask = invalid
+    m.trackingQueue = []
 end sub
 
 ' MainScene constructs the one StoreHost and hands its node over once. Never
@@ -59,6 +63,9 @@ sub OnLibraryChange(change as dynamic)
     if m.storeHost = invalid then return
     if m.storeHost.callFunc("AuthGetSession") <> "stremio" then return
     if change = invalid then return
+    action = "libraryRemove"
+    if change.added = true then action = "libraryAdd"
+    QueueTrackingEvent(change.metaType, change.metaId, action, "")
     m.pendingLibraryChange = change
     Pump()
 end sub
@@ -70,8 +77,71 @@ sub OnWatchedChange(change as dynamic)
     if m.storeHost = invalid then return
     if m.storeHost.callFunc("AuthGetSession") <> "stremio" then return
     if change = invalid then return
+    action = "unwatched"
+    if change.watched = true then action = "watched"
+    videoIds = change.videoIds
+    if videoIds = invalid or Type(videoIds) <> "roArray" or videoIds.Count() = 0
+        videoIds = []
+        if change.videoId <> invalid then videoIds.Push(change.videoId)
+    end if
+    ' Stremio sends at most 100 video ids per event.
+    if videoIds.Count() = 0
+        QueueTrackingEvent(change.metaType, change.metaId, action, "")
+    else
+        chunk = []
+        for each videoId in videoIds
+            chunk.Push(videoId)
+            if chunk.Count() >= 100
+                QueueTrackingEvent(change.metaType, change.metaId, action, chunk.Join(","))
+                chunk = []
+            end if
+        end for
+        if chunk.Count() > 0 then QueueTrackingEvent(change.metaType, change.metaId, action, chunk.Join(","))
+    end if
     m.pendingWatchedChange = change
     Pump()
+end sub
+
+' Queue one library event for every installed add-on that declares the
+' "library" resource for this item, exactly like Stremio's
+' AggrRequest::AllOfResource(path).plan(addons).
+sub QueueTrackingEvent(metaType as dynamic, metaId as dynamic, action as string, videoId as string)
+    if m.storeHost = invalid then return
+    if metaType = invalid or metaId = invalid then return
+    metaTypeText = metaType.ToStr()
+    metaIdText = metaId.ToStr()
+    if metaTypeText = "" or metaIdText = "" then return
+    addons = m.storeHost.callFunc("AddonsGetAll")
+    if addons = invalid then return
+    for each addon in addons
+        address = ""
+        if addon.address <> invalid then address = addon.address.ToStr()
+        if address = "" then continue for
+        if not m.storeHost.callFunc("AddonsSupportsResource", addon.resources, addon.types, addon.idPrefixes, "library", metaTypeText, metaIdText) then continue for
+        url = TrackingLibraryUrl(address, metaTypeText, metaIdText, action, videoId)
+        if url <> "" then m.trackingQueue.Push(url)
+    end for
+    PumpTrackingEvents()
+end sub
+
+sub PumpTrackingEvents()
+    if m.trackingTask <> invalid then return
+    if m.trackingQueue = invalid or m.trackingQueue.Count() = 0 then return
+    urls = m.trackingQueue
+    m.trackingQueue = []
+    try
+        m.trackingTask = AsyncTask_Launch(m.top, "TrackingEventTask", "onTrackingEventResult", { urls: urls }, "trackingEventTask")
+    catch e
+        print "[tracking] launch failed: " ; e.message
+        m.trackingTask = invalid
+    end try
+end sub
+
+sub onTrackingEventResult()
+    task = m.trackingTask
+    m.trackingTask = invalid
+    if task <> invalid then AsyncTask_Reap(task, m.top, false)
+    PumpTrackingEvents()
 end sub
 
 ' A watch-state change must leave the Video observer before creating a Task
