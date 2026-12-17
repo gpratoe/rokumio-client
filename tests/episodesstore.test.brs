@@ -128,10 +128,11 @@ sub Test_Episodes_OrderedVideoIds()
     }
     store = EpisodesStore(ScriptedTransport([]))
     ids = store.OrderedVideoIds("tt1234567", meta)
-    Harness_Equal(ids.Count(), 3, "specials are skipped")
-    Harness_Equal(ids[0], "tt1234567:1:1", "season 1 first episode first")
-    Harness_Equal(ids[1], "tt1234567:1:2", "episode order kept")
-    Harness_Equal(ids[2], "tt1234567:2:1", "season 2 after season 1")
+    Harness_Equal(ids.Count(), 4, "specials are indexed too, like Stremio")
+    Harness_Equal(ids[0], "tt1234567:0:1", "season 0 sorts first")
+    Harness_Equal(ids[1], "tt1234567:1:1", "season 1 first episode follows")
+    Harness_Equal(ids[2], "tt1234567:1:2", "episode order kept")
+    Harness_Equal(ids[3], "tt1234567:2:1", "season 2 after season 1")
     Harness_Equal(store.OrderedVideoIds("tt1234567", invalid).Count(), 0, "missing meta yields an empty list")
     Harness_Equal(store.OrderedVideoIds("", meta).Count(), 0, "blank seriesId yields an empty list")
 end sub
@@ -161,10 +162,11 @@ sub Test_Episodes_SeriesDataGroupsOnceInDisplayOrder()
     Harness_Equal(data.runs[0].episodes[0].name, "Pilot", "original within-season order is preserved")
     Harness_Equal(data.runs[1].episodes[0].name, "S2E1", "season two is grouped")
     Harness_Equal(data.runs[2].episodes[0].name, "Special", "special episode is grouped last")
-    Harness_Equal(data.orderedVideoIds.Count(), 3, "specials do not enter the bitfield order")
-    Harness_Equal(data.orderedVideoIds[0], "tt1234567:1:1", "bitfield ids follow display order")
-    Harness_Equal(data.orderedVideoIds[1], "tt1234567:1:2", "all of season one precedes season two")
-    Harness_Equal(data.orderedVideoIds[2], "tt1234567:2:1", "season two follows season one")
+    Harness_Equal(data.orderedVideoIds.Count(), 4, "every video enters the bitfield order, specials included")
+    Harness_Equal(data.orderedVideoIds[0], "tt1234567:0:1", "the bitfield order is Stremio's: season ascending, so specials first")
+    Harness_Equal(data.orderedVideoIds[1], "tt1234567:1:1", "season one follows")
+    Harness_Equal(data.orderedVideoIds[2], "tt1234567:1:2", "within a season, episode ascending")
+    Harness_Equal(data.orderedVideoIds[3], "tt1234567:2:1", "season two follows season one")
     Harness_Equal(store.SeriesData("tt1234567", invalid).seasons.Count(), 0, "invalid meta gives an empty result")
     Harness_Equal(store.SeriesData("", meta).orderedVideoIds.Count(), 0, "blank id gives no bitfield ids")
 end sub
@@ -172,6 +174,34 @@ end sub
 ' A complete meta (all hero fields present) never needs a fetch; a slim catalog
 ' record missing any of them does. A meta without a fetchable id/type cannot be
 ' topped up, so it is "no fetch" too.
+' The watched bitfield is positional, so the id list must be exactly the one
+' Stremio builds: every video, season -> episode -> released, video.id first.
+sub Test_Episodes_OrderedVideoIdsMatchesStremioOrder()
+    Harness_Suite("EpisodesStore.OrderedVideoIds matches Stremio's bitfield order")
+    meta = {
+        id: "tt7654321"
+        type: "series"
+        videos: [
+            { id: "tt7654321:2:1", season: 2, episode: 1, released: "2020-01-01T00:00:00Z" }
+            { id: "tt7654321:1:2", season: 1, episode: 2, released: "2019-01-01T00:00:00Z" }
+            { id: "tt7654321:0:2", season: 0, episode: 2, released: "2018-06-01T00:00:00Z" }
+            { id: "tt7654321:1:1", season: 1, episode: 1, released: "2019-01-01T00:00:00Z" }
+            { id: "tt7654321:0:1", season: 0, episode: 1, released: "2018-05-01T00:00:00Z" }
+            { id: "tt7654321:1:1b", season: 1, episode: 1, released: "2019-02-01T00:00:00Z" }
+        ]
+    }
+    store = EpisodesStore(ScriptedTransport([]))
+    ids = store.OrderedVideoIds("tt7654321", meta)
+
+    Harness_Equal(ids.Count(), 6, "every addressable video is indexed")
+    Harness_Equal(ids[0], "tt7654321:0:1", "specials sort first, by episode")
+    Harness_Equal(ids[1], "tt7654321:0:2", "second special")
+    Harness_Equal(ids[2], "tt7654321:1:1", "season one episode one")
+    Harness_Equal(ids[3], "tt7654321:1:1b", "same episode number: released timestamp breaks the tie")
+    Harness_Equal(ids[4], "tt7654321:1:2", "episode two")
+    Harness_Equal(ids[5], "tt7654321:2:1", "last season last")
+end sub
+
 sub Test_Episodes_NeedsMetaFetch()
     Harness_Suite("EpisodesStore.NeedsMetaFetch flags only sparse metas")
     store = EpisodesStore(ScriptedTransport([]))

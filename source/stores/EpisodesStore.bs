@@ -130,23 +130,18 @@ class EpisodesStore
         seasons.Sort()
         orderedSeasons = m.OrderedSeasons(seasons)
         orderedRuns = []
-        orderedIds = []
         for each season in orderedSeasons
             runKey = season.ToStr()
             if runIndex[runKey] = invalid then continue for
-            seasonRun = runs[runIndex[runKey]]
-            orderedRuns.Push(seasonRun)
-            if season = 0 then continue for
-            for each episode in seasonRun.episodes
-                if episode = invalid then continue for
-                id = m.ResolveVideoId(seriesId, season, episode.episode)
-                if id <> "" then orderedIds.Push(id)
-            end for
+            orderedRuns.Push(runs[runIndex[runKey]])
         end for
 
         result.seasons = orderedSeasons
         result.runs = orderedRuns
-        result.orderedVideoIds = orderedIds
+        ' The bitfield order is NOT the display order: Stremio indexes every
+        ' video sorted season -> episode -> released, specials included. Ask
+        ' the one canonical builder so this cannot drift from OrderedVideoIds.
+        result.orderedVideoIds = m.OrderedVideoIds(seriesId, meta)
         return result
     end function
 
@@ -271,22 +266,68 @@ class EpisodesStore
     ' watched bitfield indexes (bit i is the i-th id here), so it must never
     ' drift from what EpisodesScreen paints. Skips season 0 (specials) and any
     ' episode that cannot produce a valid canonical id.
+    ' The video ids the account watched bitfield indexes, in Stremio's exact
+    ' order: EVERY video (specials/season 0 included), sorted by season, then
+    ' episode, then released timestamp, keyed by the video's own id when it has
+    ' one (stremio-core LibraryItemState::watched_bitfield). A list that omits
+    ' specials or keeps another order shifts the positional bits and corrupts
+    ' watched state on the next push.
     function OrderedVideoIds(seriesId as dynamic, meta as object) as object
         ids = []
         if not m.HasText(seriesId) or meta = invalid or meta.videos = invalid then return ids
-        seasons = m.Seasons(meta)
-        ordered = m.OrderedSeasons(seasons)
-        for s = 0 to ordered.Count() - 1
-            season = ordered[s]
-            if season = 0 then continue for
-            episodes = m.EpisodesForSeason(meta, season)
-            for each ep in episodes
-                if ep = invalid then continue for
-                id = m.ResolveVideoId(seriesId, season, ep.episode)
-                if id <> "" then ids.Push(id)
-            end for
+        if Type(meta.videos) <> "roArray" then return ids
+
+        entries = []
+        for each video in meta.videos
+            if video = invalid then continue for
+            id = m.EpisodeVideoId(seriesId, video)
+            if id = "" then continue for
+            entries.Push({
+                id: id
+                season: m.VideoOrdinal(video.season)
+                episode: m.VideoOrdinal(video.episode)
+                released: m.VideoText(video.released)
+            })
+        end for
+
+        ' Insertion sort: the list is small per series and the order is fully
+        ' stated here instead of depending on the add-on's array order.
+        for i = 1 to entries.Count() - 1
+            item = entries[i]
+            j = i - 1
+            while j >= 0 and m.VideoSortsAfter(entries[j], item)
+                entries[j + 1] = entries[j]
+                j = j - 1
+            end while
+            entries[j + 1] = item
+        end for
+
+        for each entry in entries
+            ids.Push(entry.id)
         end for
         return ids
+    end function
+
+    ' Numeric ordinal for sorting. Missing/invalid sorts before every real
+    ' value, like stremio-core's i64::MIN for absent series info.
+    private function VideoOrdinal(value as dynamic) as integer
+        if value = invalid then return -1
+        try
+            return Int(Val(value.ToStr()))
+        catch e
+            return -1
+        end try
+    end function
+
+    private function VideoText(value as dynamic) as string
+        if value = invalid then return ""
+        return value.ToStr()
+    end function
+
+    private function VideoSortsAfter(a as object, b as object) as boolean
+        if a.season <> b.season then return a.season > b.season
+        if a.episode <> b.episode then return a.episode > b.episode
+        return a.released > b.released
     end function
 
     ' Whether a meta handed in from a list screen is too sparse to render a hero:

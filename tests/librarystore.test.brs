@@ -458,6 +458,16 @@ sub Test_Library_MarkWatchedThreshold()
     Harness_Ok(store.IsWatched("ttQW5"), "blank videoId keys by the meta id")
 end sub
 
+sub Test_Library_LastWatchedAnchorsOnLastTrueBit()
+    Harness_Suite("LastWatchedId anchors on the last watched episode")
+    store = LibraryStore(MockRegistry())
+    ids = ["tt1:1:1", "tt1:1:2", "tt1:1:3"]
+    watched = { "tt1:1:1": true, "tt1:1:3": true }
+    Harness_Equal(store.LastWatchedId(watched, ids, "tt1:1:2"), "tt1:1:3", "the passed id is ignored when it is not the last watched")
+    Harness_Equal(store.LastWatchedId({}, ids, "tt1:1:2"), "tt1:1:1", "an empty set anchors on the first id")
+    Harness_Equal(store.LastWatchedId(watched, [], "tt1:1:2"), "tt1:1:2", "no ordered list falls back to the passed id")
+end sub
+
 sub Test_Library_MarkWatchedEpisodeKey()
     Harness_Suite("MarkWatchedIfFinished keys episodes by videoId, idempotently")
     store = LibraryStore(MockRegistry())
