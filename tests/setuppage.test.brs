@@ -135,7 +135,7 @@ sub Test_Setup_ManifestUrlValidation()
         "https://a.example/with/path/manifest.json"
         "https://a.example/manifest.json?token=abc"
         ' A colon in the path is not a port.
-        "https://v2.stravo.site/local:org/manifest.json"
+        "https://addon.example.com/local:org/manifest.json"
         "https://a.example:8443/manifest.json"
         "http://a.example:8080/manifest.json"
         ' A pipe in the config survives validation; Transport encodes it.
