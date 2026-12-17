@@ -291,11 +291,19 @@ function SetupValidateManifestUrl(url as dynamic) as string
     rest = parts[1]
     if rest = "" then return ""
 
-    host = rest
-    colon = rest.InStr(":")
+    ' Only the AUTHORITY can carry a port. A colon later in the path or
+    ' query is not a port - AddonsStore.SanitizeUrl draws the same line, and
+    ' this check has to mirror it or the page refuses URLs the TV would install.
+    authority = rest
+    for each separator in ["/", "?", "#"]
+        at = authority.InStr(separator)
+        if at >= 0 then authority = authority.Left(at)
+    end for
+    host = authority
+    colon = authority.InStr(":")
     if colon >= 0
-        host = rest.Left(colon)
-        portStr = rest.Mid(colon + 1)
+        host = authority.Left(colon)
+        portStr = authority.Mid(colon + 1)
         if portStr = "" then return ""
         for i = 0 to portStr.Len() - 1
             ch = portStr.Mid(i, 1)

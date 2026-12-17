@@ -1250,3 +1250,11 @@ sub Test_Addons_IncrementalSaveScalesWithManyAddons()
     ' incremental saving costs the tail chunk plus meta and order.
     Harness_Ok(writesAfterBulk < count * 6, "bulk registration does not rewrite every chunk per add-on (writes=" + writesAfterBulk.ToStr() + ")")
 end sub
+
+sub Test_Addons_SanitizeUrlOnlyValidatesAuthorityPort()
+    Harness_Suite("SanitizeUrl only treats an authority colon as a port")
+    addons = AddonsStore(ScriptedTransport([]), invalid, "stremio")
+    Harness_Equal(addons.SanitizeUrl("https://x.example.com/addon?token=a:b"), "https://x.example.com/addon?token=a:b", "a colon in the query is not a port")
+    Harness_Equal(addons.SanitizeUrl("https://x.example.com:8080/manifest.json"), "https://x.example.com:8080/manifest.json", "a real port is accepted")
+    Harness_Equal(addons.SanitizeUrl("https://x.example.com:80x/manifest.json"), "", "a non-numeric port is rejected")
+end sub

@@ -154,11 +154,19 @@ class AddonsStore
         if parts[0] <> "http" and parts[0] <> "https" then return ""
         rest = parts[1]
         if rest = "" then return ""
-        host = rest
-        colon = rest.InStr(":")
+        ' Only the AUTHORITY can carry a port. A colon later in the path or
+        ' query (a token like ?key=a:b) is not a port and used to fail the
+        ' whole address.
+        authority = rest
+        for each separator in ["/", "?", "#"]
+            at = authority.InStr(separator)
+            if at >= 0 then authority = authority.Left(at)
+        end for
+        host = authority
+        colon = authority.InStr(":")
         if colon >= 0
-            host = rest.Left(colon)
-            portStr = rest.Mid(colon + 1)
+            host = authority.Left(colon)
+            portStr = authority.Mid(colon + 1)
             if portStr = "" then return ""
             for i = 0 to portStr.Len() - 1
                 if portStr.Mid(i, 1) < "0" or portStr.Mid(i, 1) > "9" then return ""

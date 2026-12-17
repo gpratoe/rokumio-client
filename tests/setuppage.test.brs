@@ -134,14 +134,18 @@ sub Test_Setup_ManifestUrlValidation()
         "http://a.example/manifest.json"
         "https://a.example/with/path/manifest.json"
         "https://a.example/manifest.json?token=abc"
+        ' A colon in the path is not a port.
+        "https://addon.example.com/local:org/manifest.json"
+        "https://a.example:8443/manifest.json"
+        "http://a.example:8080/manifest.json"
+        ' A pipe in the config survives validation; Transport encodes it.
+        "https://a.example/manifest.json?cfg=a|b"
     ]
     for each url in okList
         Harness_Equal(SetupValidateManifestUrl(url), url, "valid: " + url)
     end for
 
-    ' A port in the URL is refused by the store (its port check demands digits
-    ' up to the end of the string, which a /manifest.json path never is), so
-    ' the page mirrors it rather than bless a URL the TV would refuse.
+    ' A non-numeric port is refused; a real one is valid above.
     bad = [
         ""
         "http://a.example/manifest.json extra"
@@ -150,8 +154,7 @@ sub Test_Setup_ManifestUrlValidation()
         "ftp://a.example/manifest.json"
         "a.example/manifest.json"
         "https:///manifest.json"
-        "https://a.example:8443/manifest.json"
-        "http://a.example:8080/manifest.json"
+        "https://a.example:8x43/manifest.json"
     ]
     for each url in bad
         Harness_Equal(SetupValidateManifestUrl(url), "", "invalid: " + "'" + url + "'")
