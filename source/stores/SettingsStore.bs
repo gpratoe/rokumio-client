@@ -161,6 +161,39 @@ class SettingsStore
         return true
     end function
 
+    ' Batch visibility edit: one save for a whole provider's catalogs. The
+    ' per-catalog setter saves on every call, and 30+ of them on the render
+    ' thread is a visible hang. Entries are { addonAddress, metaType, catalogId }
+    ' as the Home rows screen already carries them.
+    function SetHomeCatalogsVisible(addonAddress as string, catalogs as object, visible as boolean) as boolean
+        if addonAddress = "" or catalogs = invalid or Type(catalogs) <> "roArray" then return false
+        changed = false
+        for each catalog in catalogs
+            if catalog = invalid then continue for
+            metaType = ""
+            catalogId = ""
+            if catalog.metaType <> invalid then metaType = catalog.metaType.ToStr()
+            if catalog.catalogId <> invalid then catalogId = catalog.catalogId.ToStr()
+            if metaType = "" or catalogId = "" then continue for
+            index = m.HiddenHomeCatalogIndex(addonAddress, metaType, catalogId)
+            if visible
+                if index >= 0
+                    m.hiddenHomeCatalogs.Delete(index)
+                    changed = true
+                end if
+            else if index < 0
+                m.hiddenHomeCatalogs.Push({
+                    addonAddress: addonAddress
+                    metaType: metaType
+                    catalogId: catalogId
+                })
+                changed = true
+            end if
+        end for
+        if changed then m.Save()
+        return true
+    end function
+
     function HiddenHomeCatalogIndex(addonAddress as string, metaType as string, catalogId as string) as integer
         for i = 0 to m.hiddenHomeCatalogs.Count() - 1
             hiddenCatalog = m.hiddenHomeCatalogs[i]

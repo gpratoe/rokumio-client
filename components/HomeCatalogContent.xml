@@ -2,5 +2,7 @@
 <component name="HomeCatalogContent" extends="ContentNode">
     <interface>
         <field id="visibleOnHome" type="boolean" value="true" />
+        <!-- "provider" for a group header, "catalog" for one catalog row. -->
+        <field id="kind" type="string" value="catalog" />
     </interface>
 </component>

@@ -376,3 +376,30 @@ sub Test_Settings_SetSubtitleAppearanceReportsRefusedWrite()
     settings.SetSubtitleSize("small")
     Harness_Ok(settings.SaveFailed(), "a refused size write is reported")
 end sub
+
+sub Test_Settings_BatchHomeCatalogVisibility()
+    Harness_Suite("SettingsStore batch home catalog visibility saves once")
+    registry = MockRegistry()
+    settings = SettingsStore(registry)
+    catalogs = [
+        { metaType: "movie", catalogId: "a" }
+        { metaType: "movie", catalogId: "b" }
+        { metaType: "series", catalogId: "c" }
+    ]
+    flushesBefore = registry.flushes
+
+    Harness_Ok(settings.SetHomeCatalogsVisible("addr", catalogs, false), "batch hide accepted")
+    Harness_Equal(registry.flushes - flushesBefore, 1, "one save for the whole batch")
+    Harness_Ok(not settings.IsHomeCatalogVisible("addr", "movie", "a"), "first catalog hidden")
+    Harness_Ok(not settings.IsHomeCatalogVisible("addr", "series", "c"), "last catalog hidden")
+
+    Harness_Ok(settings.SetHomeCatalogsVisible("addr", catalogs, false), "an unchanged batch is accepted")
+    Harness_Equal(registry.flushes - flushesBefore, 1, "an unchanged batch does not save")
+
+    Harness_Ok(settings.SetHomeCatalogsVisible("addr", catalogs, true), "batch show accepted")
+    Harness_Equal(registry.flushes - flushesBefore, 2, "one more save")
+    Harness_Ok(settings.IsHomeCatalogVisible("addr", "movie", "a"), "first catalog shown again")
+
+    Harness_Ok(not settings.SetHomeCatalogsVisible("", catalogs, true), "no addon address is rejected")
+    Harness_Ok(not settings.SetHomeCatalogsVisible("addr", invalid, true), "no catalogs is rejected")
+end sub

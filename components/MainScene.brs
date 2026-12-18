@@ -662,7 +662,9 @@ sub onLogoutDialogClosed()
     if wasPending
         DoLogout()
     else if m.stack.top() <> invalid and m.stack.top().id = "settingsScreen"
-        m.settingsScreen.SetFocus(true)
+        ' The dialog held focus; hand it back to the inner list, not just the
+        ' screen group, or the next key press goes nowhere.
+        m.settingsScreen.callFunc("FocusList")
     end if
 end sub
 

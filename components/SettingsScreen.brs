@@ -42,14 +42,13 @@
 sub init()
     m.title = m.top.FindNode("settingsTitle")
     m.status = m.top.FindNode("settingsStatus")
-    m.chips = m.top.FindNode("settingsChips")
+    m.rail = m.top.FindNode("sectionRail")
     m.list = m.top.FindNode("settingsList")
-    m.infoTitle = m.top.FindNode("infoTitle")
     m.infoWarn = m.top.FindNode("infoWarn")
     m.infoBody = m.top.FindNode("infoBody")
-    m.infoPlate = m.top.FindNode("infoPlate")
     m.subtitlePreview = m.top.FindNode("subtitlePreview")
     m.subtitlePreviewFont = m.top.FindNode("subtitlePreviewFont")
+    m.subtitlePreviewStage = m.top.FindNode("subtitlePreviewStage")
     m.subtitlePreviewLines = [
         m.top.FindNode("subtitlePreviewLine1")
         m.top.FindNode("subtitlePreviewLine2")
@@ -61,10 +60,14 @@ sub init()
 
     palette = Theme()
     m.title.color = palette.textPrimary
-    m.status.color = palette.accent
-    m.infoPlate.color = palette.tileFace
-    m.infoTitle.color = palette.textPrimary
+    ' Green is a brand detail, not a status colour: neutral text, red only for
+    ' a fault.
+    m.status.color = palette.textSecondary
+    m.top.FindNode("headerRule").color = palette.borderSoft
+    m.top.FindNode("footerRule").color = palette.borderSoft
+    m.top.FindNode("railDivider").color = palette.segmentIdle
     m.infoWarn.color = palette.danger
+    if m.subtitlePreviewStage <> invalid then m.subtitlePreviewStage.color = palette.previewStage
     m.infoBody.color = palette.textSecondary
 
     ' The panel body mixes styles so the codec names can be bold inside the
@@ -73,21 +76,27 @@ sub init()
     m.infoBody.drawingStyles = {
         "default": { fontUri: "font:SmallSystemFont", color: palette.textSecondary }
         "bold": { fontUri: "font:MediumBoldSystemFont", color: palette.textPrimary }
+        "warn": { fontUri: "font:SmallSystemFont", color: palette.danger }
     }
 
-    m.chips.ObserveField("selection", "onChipSelected")
-    m.list.ObserveField("rowItemFocused", "onListRowFocused")
+    m.rail.ObserveField("rowItemFocused", "onRailFocused")
+    m.rail.ObserveField("rowItemSelected", "onRailSelected")
+    m.list.ObserveField("rowItemFocused", "onRowFocused")
     m.list.ObserveField("rowItemSelected", "onListRowSelected")
-    m.list.ObserveField("focusExit", "onListFocusExit")
 
     m.rows = []
     ' The content node of each row, by action. A value change is written into
     ' these, so the list is never rebuilt over the user's cursor.
     m.rowNodes = {}
+    m.railNodes = {}
     m.sections = []
     m.activeSection = 0
-    ' The row the cursor is on, for the side panel.
+    ' The row the cursor is on, for the context card.
     m.focusedRow = -1
+    ' Which pane owns the D-pad: "rail" or "options".
+    m.region = "options"
+    ' Last row visited per section id, so returning to a section restores it.
+    m.rowMemory = {}
     ' Invalid until the probe lands: the row says "On" rather than claiming the
     ' device takes nothing before anyone has asked it.
     m.passthruCodecs = invalid
@@ -131,7 +140,7 @@ sub init()
 end sub
 
 function OnEnter(params as object) as void
-    ' The language of the visit is settled FIRST, so rows and panel render in
+    ' The language of the visit is settled FIRST, so rows and card render in
     ' the persisted language.
     RefreshTexts()
     m.title.text = Lang("settings", "title")
@@ -147,35 +156,32 @@ function OnEnter(params as object) as void
     m.serverCacheSizeState = ""
     m.pendingCacheSize = invalid
     m.pendingWriteType = ""
-    ' Fresh visits start at General. Returning from the Home Rows picker keeps
-    ' the section and focused row that opened it, so Back lands in the same place.
+    ' Fresh visits start on the directory. Returning from the Home Rows picker
+    ' keeps the section, row and pane that opened it, so Back lands in the same
+    ' place.
     restoreState = false
     if params = invalid then restoreState = m.restoreStateOnReturn
     m.restoreStateOnReturn = false
     if not restoreState
         m.activeSection = 0
         m.focusedRow = -1
+        m.region = "options"
     end if
     ' The sections are rebuilt on entry rather than kept: the set of rows
-    ' changes under the screen — the diagnostics appear, the account row
-    ' changes what it does — and a section built when the screen was opened
+    ' changes under the screen - the diagnostics appear, the account row
+    ' changes what it does - and a section built when the screen was opened
     ' would show the state of that moment.
     RefreshSections()
-    if not restoreState and m.chips <> invalid
-        m.chips.callFunc("FocusChip", 0)
-        m.chips.callFunc("Blur")
-    end if
     SetStatus("")
-    SetOptionsFocus()
-    UpdatePanel()
+    if m.region = "rail" then FocusRail() else FocusOptions()
     ' The device is asked on entry, not on the toggle: the answer changes with
-    ' the Roku's own audio settings, and the panel says what the device can do
-    ' whether the option is on or off.
+    ' the Roku's own audio settings.
     StartAudioCap()
     ' The server is asked what profile it is running under, so the row tells
     ' the truth even when the profile was changed from another device.
     StartServerSettingsRead()
 end function
+
 
 function OnExit() as void
     CancelTestServer()
@@ -186,11 +192,20 @@ function OnExit() as void
 end function
 
 function OnBackPressed() as boolean
+    ' Back goes up a level: options -> section rail -> Home.
+    if m.region = "options"
+        FocusRail()
+        return true
+    end if
     return false
 end function
 
+
 sub BlurFocus()
+    if m.rail <> invalid then m.rail.callFunc("BlurListFocus")
+    if m.list <> invalid then m.list.callFunc("BlurListFocus")
 end sub
+
 
 ' The status line, with the key it was written from.
 '
@@ -253,9 +268,10 @@ end function
 sub RefreshSections()
     m.sections = SectionDefinitions()
     if m.activeSection >= m.sections.Count() then m.activeSection = 0
-    BuildChips()
-    BuildRows()
+    BuildRail()
+    BuildOptions()
 end sub
+
 
 ' The sections, in chip order. A section is an id and the ACTIONS of its
 ' rows — not what the rows say, and not what the section is called either.
@@ -370,6 +386,58 @@ function RowValue(action as string) as string
     return ""
 end function
 
+' Short, honest summary for a rail entry or the section card.
+function SectionSummary(id as string) as string
+    if id = "general"
+        who = Lang("settings", "valueGuest")
+        if SignedIn() then who = Lang("settings", "valueAccount")
+        return LanguageValue() + " · " + who
+    else if id = "subtitles"
+        return SubtitleSizeValue() + " · " + SubtitleColorValue()
+    else if id = "home"
+        return Lang("settings", "valueHomeRows")
+    else if id = "server"
+        if ServerValue() = Lang("common", "notSet") then return Lang("common", "notSet")
+        return Lang("settings", "valueServerSet")
+    end if
+    return ""
+end function
+
+' Short right-hand value for a row. The full value lives on the context card,
+' which has the width for a long address or codec list; a row never truncates.
+function RowShortValue(action as string) as string
+    if action = "account"
+        return SessionValue()
+    else if action = "language"
+        return LanguageValue()
+    else if action = "homeRows"
+        return Lang("settings", "valueManage")
+    else if action = "subtitleSize"
+        return SubtitleSizeValue()
+    else if action = "subtitleStyle"
+        return SubtitleStyleValue()
+    else if action = "subtitleColor"
+        return SubtitleColorValue()
+    else if action = "server"
+        return ServerValue()
+    else if action = "audioPassthrough"
+        if m.stores = invalid then return ""
+        if m.stores.settings.callFunc("SettingsGetAudioPassthrough") then return Lang("common", "on")
+        return Lang("common", "off")
+    else if action = "audioTransmux"
+        if m.stores = invalid then return ""
+        if m.stores.settings.callFunc("SettingsGetAudioTransmux") then return Lang("common", "on")
+        return Lang("common", "off")
+    else if action = "directPlay"
+        return DirectPlayValue()
+    else if action = "torrentProfile"
+        return TorrentProfileValue()
+    else if action = "cacheSize"
+        return CacheSizeValue()
+    end if
+    return ""
+end function
+
 function SignedIn() as boolean
     if m.stores = invalid then return false
     return m.stores.auth.callFunc("AuthGetSession") = "stremio"
@@ -378,17 +446,42 @@ end function
 ' The chip row: one chip per section, in the order the sections are defined.
 ' The selected chip is marked `active` (dimmed) so the chip row and the
 ' options below agree about which section is on screen.
-sub BuildChips()
-    entries = []
+' The section rail: one entry per section. Each entry keeps a content node so
+' labels and the active marker update in place (the rail is never rebuilt for
+' a language change or a value change).
+sub BuildRail()
+    m.railNodes = {}
+    content = CreateObject("roSGNode", "ContentNode")
     for i = 0 to m.sections.Count() - 1
-        entries.Push({ title: SectionLabel(m.sections[i].id), active: (i = m.activeSection) })
+        sectionId = m.sections[i].id
+        entry = content.CreateChild("ContentNode")
+        item = entry.CreateChild("ContentNode")
+        item.title = SectionLabel(sectionId)
+        if not item.HasField("active") then item.AddField("active", "boolean", false)
+        item.setField("active", i = m.activeSection)
+        m.railNodes[sectionId] = item
     end for
-    m.chips.callFunc("SetChips", entries)
+    m.rail.focusRow = m.activeSection
+    m.rail.content = content
 end sub
+
+' Repaint the rail labels and active marker without rebuilding the list.
+sub RefreshRailValues()
+    for i = 0 to m.sections.Count() - 1
+        sectionId = m.sections[i].id
+        item = m.railNodes[sectionId]
+        if item = invalid then continue for
+        item.title = SectionLabel(sectionId)
+        item.setField("active", i = m.activeSection)
+    end for
+end sub
+
 
 ' Build the options list for the selected section (shared ChevronList).
 ' Each row keeps a content node in m.rowNodes so values update in place.
-sub BuildRows()
+' Build the options list for the active section. Each row keeps a content
+' node in m.rowNodes so values update in place.
+sub BuildOptions()
     m.rows = []
     m.rowNodes = {}
 
@@ -409,7 +502,7 @@ sub BuildRows()
         entry = content.CreateChild("ContentNode")
         item = entry.CreateChild("ContentNode")
         item.title = RowLabel(action)
-        item.description = RowValue(action)
+        item.description = RowShortValue(action)
         m.rowNodes[action] = item
     end for
 
@@ -420,6 +513,7 @@ sub BuildRows()
     m.list.content = content
 end sub
 
+
 ' Write the current values into the rows. The options are NOT rebuilt: PrefRow
 ' watches its content node, so writing into it repaints without moving focus.
 sub RefreshValues()
@@ -427,53 +521,86 @@ sub RefreshValues()
         node = m.rowNodes[action]
         if node = invalid then continue for
         node.title = RowLabel(action)
-        node.description = RowValue(action)
+        node.description = RowShortValue(action)
     end for
 end sub
 
+
 ' OK on a chip: show that section's rows. Focus stays on the chips so another
 ' section is one press away and the rows are one press down.
-sub onChipSelected()
-    index = m.chips.selection
+sub onRailFocused()
+    data = m.rail.rowItemFocused
+    if data = invalid or data.Count() < 1 then return
+    index = data[0]
     if index < 0 or index >= m.sections.Count() then return
     if index = m.activeSection then return
+    ' Remember where the old section was, then show the new one.
+    if m.activeSection >= 0 and m.activeSection < m.sections.Count()
+        m.rowMemory[m.sections[m.activeSection].id] = m.focusedRow
+    end if
     m.activeSection = index
-    m.focusedRow = -1
-    RefreshSections()
+    ' The rail's active marker is a content field, so it has to be rewritten
+    ' here - the section changed without the rail being rebuilt.
+    RefreshRailValues()
+    m.focusedRow = 0
+    sectionId = m.sections[index].id
+    if m.rowMemory.DoesExist(sectionId) then m.focusedRow = m.rowMemory[sectionId]
+    BuildOptions()
     UpdatePanel()
 end sub
 
+' OK on a rail entry: move the cursor into that section's rows.
+sub onRailSelected()
+    FocusOptions()
+end sub
+
+' Public entry point for the Scene after a native dialog closes: the dialog
+' took focus, so the inner list has to take it back explicitly.
+function FocusList() as void
+    FocusOptions()
+end function
+
+sub FocusOptions()
+    if m.rows.Count() = 0 then return
+    m.region = "options"
+    if m.rail <> invalid then m.rail.callFunc("BlurListFocus")
+    if m.list <> invalid then m.list.callFunc("SetListFocus")
+    UpdatePanel()
+end sub
+
+sub FocusRail()
+    m.region = "rail"
+    if m.list <> invalid then m.list.callFunc("BlurListFocus")
+    if m.rail <> invalid then m.rail.callFunc("SetListFocus")
+    UpdatePanel()
+end sub
+
+
 ' Focus travel between section chips and options. Down from chips enters the
 ' list; the list emits focusExit on Up/options at the top boundary.
+' Left/Right swap panes; Up/Down/OK stay with whichever list owns focus.
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
-    if m.chips.callFunc("HoldingFocus") and key = "down"
-        m.chips.callFunc("Blur")
-        SetOptionsFocus()
-        return true
+    if m.region = "rail"
+        if key = "right"
+            FocusOptions()
+            return true
+        end if
+    else if m.region = "options"
+        if key = "left"
+            FocusRail()
+            return true
+        end if
     end if
     return false
 end function
 
-sub SetOptionsFocus()
-    if m.rows.Count() > 0 and (m.focusedRow < 0 or m.focusedRow >= m.rows.Count()) then m.focusedRow = 0
-    m.list.callFunc("SetListFocus")
-    UpdatePanel()
-end sub
 
-sub onListFocusExit()
-    direction = m.list.focusExit
-    if direction = "up" or direction = "options"
-        m.chips.callFunc("FocusChip", -1)
-    end if
-end sub
 
-sub onListRowFocused()
-    data = m.list.rowItemFocused
-    if data = invalid or data.Count() < 1 then return
-    m.focusedRow = data[0]
-    UpdatePanel()
-end sub
+
+
+
+
 
 sub onListRowSelected()
     data = m.list.rowItemSelected
@@ -583,15 +710,18 @@ end function
 ' Compat: panel follows focused row (ObserveField("rowItemFocused", "onRowFocused") in RowList-based UIs).
 ' Audio transmux remains Experimental; see panelTransmux text.
 sub onRowFocused()
+    data = m.list.rowItemFocused
+    if data = invalid or data.Count() < 1 then return
+    m.focusedRow = data[0]
     UpdatePanel()
 end sub
 
+
 sub UpdatePanel()
     if m.sections.Count() = 0 then return
-    section = m.sections[m.activeSection]
-    action = PanelActionForFocus()
-    if action = "" then
-        m.infoTitle.text = SectionLabel(section.id)
+    if m.region = "rail"
+        ' The rail entry is the whole message; the band stays empty rather than
+        ' echoing a summary of it.
         m.infoBody.text = ""
         m.infoBody.visible = true
         if m.subtitlePreview <> invalid then m.subtitlePreview.visible = false
@@ -599,10 +729,19 @@ sub UpdatePanel()
         m.infoWarn.visible = false
         return
     end if
-    m.infoTitle.text = RowLabel(action)
+    action = PanelActionForFocus()
+    if action = ""
+        section = m.sections[m.activeSection]
+        m.infoBody.text = SectionSummary(section.id)
+        m.infoBody.visible = true
+        if m.subtitlePreview <> invalid then m.subtitlePreview.visible = false
+        m.infoWarn.text = ""
+        m.infoWarn.visible = false
+        return
+    end if
 
-    ' The subtitle rows show what the setting looks like instead of a
-    ' paragraph explaining it: the preview is the setting, painted.
+    ' The row already shows its title and value; the band only adds what the
+    ' row cannot: the explanation, a warning, or the caption preview.
     if action = "subtitleSize" or action = "subtitleStyle" or action = "subtitleColor" then
         m.infoBody.text = ""
         m.infoBody.visible = false
@@ -620,6 +759,8 @@ sub UpdatePanel()
     m.infoWarn.visible = warning <> ""
 end sub
 
+
+
 ' Paint the two sample caption lines with the current subtitle settings. Uses
 ' the same style builder as the player, so the preview cannot drift from what
 ' playback draws.
@@ -635,14 +776,16 @@ sub RenderSubtitlePreview()
     end if
     style = CaptionStyleForSettings(size, styleMode, colorMode)
     lineHeight = Int(style.fontSize * 1.2)
-    maxWidth = 620
+    stageWidth = 1728
+    maxWidth = stageWidth - 68
     if m.subtitlePreviewFont <> invalid then m.subtitlePreviewFont.size = style.fontSize
     texts = [Lang("settings", "previewSubtitleLine1"), Lang("settings", "previewSubtitleLine2")]
-    for i = 0 to m.subtitlePreviewLines.Count() - 1
+    for i = 0 to texts.Count() - 1
         label = m.subtitlePreviewLines[i]
         if label = invalid then continue for
         bg = invalid
         if i < m.subtitlePreviewBgs.Count() then bg = m.subtitlePreviewBgs[i]
+        label.visible = true
         label.text = texts[i]
         label.height = lineHeight
         label.width = 0
@@ -655,12 +798,13 @@ sub RenderSubtitlePreview()
         end try
         if width <= 0 then width = Len(texts[i]) * style.fontSize * 0.52
         if width > maxWidth then width = maxWidth
-        x = Int((maxWidth - width) / 2)
-        y = i * lineHeight
+        x = Int((stageWidth - width) / 2)
+        y = 8 + i * lineHeight
         label.width = width
         label.translation = [x, y]
         label.color = style.textColor
         if bg <> invalid
+            bg.visible = true
             bg.translation = [x, y]
             bg.width = width
             bg.height = lineHeight
@@ -669,6 +813,7 @@ sub RenderSubtitlePreview()
         end if
     end for
 end sub
+
 
 ' The action of the focused row, or "" when the focus is not on a row of the
 ' current section. The list's focus index is not a field, so the row is found
@@ -1280,9 +1425,12 @@ sub onServerChoice()
             NotifyStatus(statusKey, invalid, "info", suffixKey)
             ReportSaveFault()
             RefreshValues()
+            ' Profile/cache rows are about THIS server: re-read them after the
+            ' address changes instead of showing the previous server's values.
+            StartServerSettingsRead()
         end if
     end if
-    SetOptionsFocus()
+    FocusOptions()
 end sub
 
 ' Mirrors the store's last write result into the Scene's fault strip, clearing
@@ -1313,14 +1461,13 @@ end sub
 sub ApplyLanguage() as void
     RefreshTexts()
     m.title.text = Lang("settings", "title")
-    BuildChips()
+    ' In-place repaints only: rebuilding the lists would move the cursor.
+    RefreshRailValues()
     RefreshValues()
     UpdatePanel()
-    ' The status line is re-rendered from its key — but only when it HAS one:
-    ' a raw line (a probe summary) is not ours to translate and must survive
-    ' the language change as it is.
     if m.statusKey <> "" then m.status.text = StatusText()
 end sub
+
 
 ' Cycle the language row's options forward.
 '

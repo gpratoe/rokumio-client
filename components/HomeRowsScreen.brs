@@ -8,42 +8,36 @@ sub init()
     m.title = m.top.FindNode("homeRowsTitle")
     m.status = m.top.FindNode("homeRowsStatus")
     m.list = m.top.FindNode("homeRowsList")
-    m.panelTitle = m.top.FindNode("homeRowsPanelTitle")
-    m.panelBody = m.top.FindNode("homeRowsPanelBody")
-    m.panelStatus = m.top.FindNode("homeRowsPanelStatus")
 
     palette = Theme()
     m.title.color = palette.textPrimary
-    m.status.color = palette.accent
-    m.panelPlate = m.top.FindNode("homeRowsPlate")
-    m.panelPlate.color = palette.tileFace
-    m.panelTitle.color = palette.textPrimary
-    m.panelBody.color = palette.textSecondary
-    m.panelStatus.color = palette.textSecondary
+    ' Neutral status text; red only for a fault. Green is a brand detail.
+    m.status.color = palette.textSecondary
+    m.top.FindNode("homeRowsHeaderRule").color = palette.borderSoft
 
     m.list.ObserveField("rowItemSelected", "onRowSelected")
-    m.list.ObserveField("rowItemFocused", "onRowFocused")
     m.rows = []
-    m.focusedRow = -1
+    m.providers = []
     m.sourcesTask = invalid
     m.loading = false
     m.loadFailed = false
 end sub
+
 
 function OnEnter(params as object) as void
     RefreshTexts()
     m.title.text = Lang("homeRows", "title")
     CancelSources()
     m.rows = []
-    m.focusedRow = -1
+    m.providers = []
     m.loading = true
     m.loadFailed = false
     m.status.text = Lang("homeRows", "loading")
     ClearList()
-    UpdatePanel()
     StartCatalogDiscovery()
     m.list.callFunc("SetListFocus")
 end function
+
 
 function OnExit() as void
     CancelSources()
@@ -65,7 +59,6 @@ sub StartCatalogDiscovery()
         m.loading = false
         m.loadFailed = true
         m.status.text = Lang("homeRows", "loadFailed")
-        UpdatePanel()
         return
     end if
 
@@ -104,11 +97,10 @@ sub onSourcesLoaded(event as object)
     if result.sources = invalid or Type(result.sources) <> "roArray"
         m.loadFailed = true
         m.status.text = Lang("homeRows", "loadFailed")
-        UpdatePanel()
         return
     end if
 
-    m.rows = CatalogRowsFromSources(result.sources)
+    m.providers = ProvidersFromSources(result.sources)
     m.loadFailed = result.error <> invalid and result.error <> ""
     BuildRows()
 
@@ -126,8 +118,13 @@ sub onSourcesLoaded(event as object)
 end sub
 
 ' Convert resolved manifests to exactly the same browsable-catalog set Home uses.
-function CatalogRowsFromSources(sources as object) as object
-    rows = []
+' Convert resolved manifests to the same browsable-catalog set Home uses,
+' grouped by provider so one header can toggle a whole add-on.
+' Convert resolved manifests to the same browsable-catalog set Home uses,
+' grouped by provider so one header can toggle a whole add-on.
+function ProvidersFromSources(sources as object) as object
+    providers = []
+    byAddress = {}
     for each source in sources
         if source.catalogs = invalid or Type(source.catalogs) <> "roArray" then continue for
         address = source.address
@@ -135,10 +132,18 @@ function CatalogRowsFromSources(sources as object) as object
         addonName = source.name
         if addonName = invalid or addonName = "" then addonName = Lang("common", "unknown")
 
+        provider = byAddress[address]
+        if provider = invalid
+            provider = { kind: "provider", addonAddress: address, addonName: addonName, catalogs: [] }
+            byAddress[address] = provider
+            providers.Push(provider)
+        end if
+
         for each catalog in source.catalogs
             if not HomeCatalogBrowsable(catalog) then continue for
-            if CatalogAlreadyListed(rows, address, catalog.type, catalog.id) then continue for
-            rows.Push({
+            if CatalogAlreadyListed(provider.catalogs, address, catalog.type, catalog.id) then continue for
+            provider.catalogs.Push({
+                kind: "catalog"
                 addonAddress: address
                 addonName: addonName
                 catalogId: catalog.id
@@ -147,8 +152,15 @@ function CatalogRowsFromSources(sources as object) as object
             })
         end for
     end for
-    return rows
+    ' A provider with no browsable catalogs is not a section at all.
+    trimmed = []
+    for each provider in providers
+        if provider.catalogs.Count() > 0 then trimmed.Push(provider)
+    end for
+    return trimmed
 end function
+
+
 
 ' A duplicate manifest entry with the same identity is one selectable Home row.
 function CatalogAlreadyListed(rows as object, addonAddress as string, metaType as string, catalogId as string) as boolean
@@ -158,27 +170,108 @@ function CatalogAlreadyListed(rows as object, addonAddress as string, metaType a
     return false
 end function
 
-sub BuildRows()
+' Build the visible list. A provider is a collapsible section: its catalog
+' rows are only listed when at least one of them is shown on Home, so a fully
+' disabled provider is one header to skip over. focusKey keeps the cursor on an
+' identity, not an index, when rows appear or disappear.
+sub BuildRows(focusKey = "" as string)
+    ' One store query per catalog, cached: the collapse rule and both pill
+    ' states read the same answers instead of asking again per row.
+    visibility = {}
+    expanded = {}
+    allOn = {}
+    for each provider in m.providers
+        anyVisible = false
+        allVisible = provider.catalogs.Count() > 0
+        for each catalog in provider.catalogs
+            shown = IsCatalogVisible(catalog)
+            visibility[RowKey(catalog)] = shown
+            if shown then anyVisible = true
+            if not shown then allVisible = false
+        end for
+        expanded[RowKey(provider)] = anyVisible
+        allOn[RowKey(provider)] = allVisible
+    end for
+
+    m.rows = []
+    for each provider in m.providers
+        m.rows.Push(provider)
+        if expanded[RowKey(provider)] = true
+            for each catalog in provider.catalogs
+                m.rows.Push(catalog)
+            end for
+        end if
+    end for
+
     content = CreateObject("roSGNode", "ContentNode")
     for each row in m.rows
         entry = content.CreateChild("ContentNode")
         item = entry.CreateChild("HomeCatalogContent")
+        item.kind = row.kind
         item.title = CatalogRowTitle(row)
         item.description = RowDescription(row)
-        item.visibleOnHome = IsCatalogVisible(row)
+        if row.kind = "provider"
+            item.visibleOnHome = (allOn[RowKey(row)] = true)
+        else
+            item.visibleOnHome = (visibility[RowKey(row)] = true)
+        end if
     end for
-    m.list.focusRow = 0
+
+    focusRow = 0
+    if focusKey <> ""
+        for i = 0 to m.rows.Count() - 1
+            if RowKey(m.rows[i]) = focusKey
+                focusRow = i
+                exit for
+            end if
+        end for
+    end if
+    if focusRow < 0 or focusRow >= m.rows.Count() then focusRow = 0
+    m.list.focusRow = focusRow
     m.list.content = content
-    UpdatePanel()
     if m.rows.Count() > 0 then m.list.callFunc("SetListFocus")
 end sub
 
-function CatalogRowTitle(row as object) as string
-    return row.title + " · " + row.addonName
+function RowKey(row as object) as string
+    if row.kind = "provider" then return "p|" + row.addonAddress
+    return "c|" + row.addonAddress + "|" + row.metaType + "|" + row.catalogId
 end function
 
+' Expanded == at least one catalog of the provider is shown on Home.
+function ProviderExpanded(provider as object) as boolean
+    for each catalog in provider.catalogs
+        if IsCatalogVisible(catalog) then return true
+    end for
+    return false
+end function
+
+
+
+function CatalogRowTitle(row as object) as string
+    if row.kind = "provider" then return row.addonName
+    return row.title
+end function
+
+
+
+' The pill state: a catalog's own visibility, or for a provider "all of them".
+function IsRowVisible(row as object) as boolean
+    if row.kind = "provider" then return AllCatalogsVisible(row.catalogs)
+    return IsCatalogVisible(row)
+end function
+
+function AllCatalogsVisible(catalogs as object) as boolean
+    if catalogs = invalid or catalogs.Count() = 0 then return false
+    for each catalog in catalogs
+        if not IsCatalogVisible(catalog) then return false
+    end for
+    return true
+end function
+
+
 function RowDescription(row as object) as string
-    return VisibilityLabel(row)
+    if row.kind = "provider" then return Fill(Lang("homeRows", "providerCount"), { count: row.catalogs.Count().ToStr() })
+    return ""
 end function
 
 function IsCatalogVisible(row as object) as boolean
@@ -186,45 +279,19 @@ function IsCatalogVisible(row as object) as boolean
     return m.stores.settings.callFunc("SettingsIsHomeCatalogVisible", row.addonAddress, row.metaType, row.catalogId)
 end function
 
-sub onRowFocused()
-    data = m.list.rowItemFocused
-    if data = invalid or data.Count() < 1 then return
-    m.focusedRow = data[0]
-    UpdatePanel()
-end sub
 
-sub UpdatePanel()
-    if m.focusedRow >= 0 and m.focusedRow < m.rows.Count()
-        row = m.rows[m.focusedRow]
-        m.panelTitle.text = row.title
-        m.panelBody.text = Fill(Lang("homeRows", "panelProvider"), { addon: row.addonName })
-        m.panelStatus.text = VisibilityLabel(row)
-        m.panelStatus.color = VisibilityColor(row)
-        return
-    end if
 
-    m.panelTitle.text = Lang("homeRows", "emptyTitle")
-    m.panelStatus.text = ""
-    if m.loading
-        m.panelBody.text = Lang("homeRows", "loading")
-    else if m.loadFailed
-        m.panelBody.text = Lang("homeRows", "loadFailed")
-    else if m.rows.Count() = 0
-        m.panelBody.text = Lang("homeRows", "noCatalogs")
-    else
-        m.panelBody.text = Lang("homeRows", "selectHint")
-    end if
-end sub
 
-function VisibilityLabel(row as object) as string
-    if IsCatalogVisible(row) then return Lang("homeRows", "shown")
-    return Lang("homeRows", "hidden")
-end function
 
-function VisibilityColor(row as object) as string
-    palette = Theme()
-    if IsCatalogVisible(row) then return palette.accent
-    return palette.textSecondary
+
+
+
+
+function ProviderForAddress(address as string) as dynamic
+    for each provider in m.providers
+        if provider.addonAddress = address then return provider
+    end for
+    return invalid
 end function
 
 sub onRowSelected()
@@ -234,24 +301,65 @@ sub onRowSelected()
     if index < 0 or index >= m.rows.Count() or m.stores = invalid then return
 
     row = m.rows[index]
-    visible = IsCatalogVisible(row)
-    accepted = m.stores.settings.callFunc("SettingsSetHomeCatalogVisible", row.addonAddress, row.metaType, row.catalogId, not visible)
+    ' Optimistic paint: flip the pill now, before the registry writes, so the
+    ' switch is instant. The store stays the authority - a refusal repaints
+    ' from it below.
+    if row.kind = "provider"
+        target = not AllCatalogsVisible(row.catalogs)
+        SetRowPill(index, target)
+        for i = 0 to m.rows.Count() - 1
+            if m.rows[i].kind = "catalog" and m.rows[i].addonAddress = row.addonAddress then SetRowPill(i, target)
+        end for
+    else
+        SetRowPill(index, not IsCatalogVisible(row))
+    end if
+
+    accepted = true
+    if row.kind = "provider"
+        ' One store call and one save for the whole provider, not one per
+        ' catalog: 30+ saves on the render thread is the hang.
+        accepted = m.stores.settings.callFunc("SettingsSetHomeCatalogsVisible", row.addonAddress, row.catalogs, target)
+    else
+        accepted = m.stores.settings.callFunc("SettingsSetHomeCatalogVisible", row.addonAddress, row.metaType, row.catalogId, not IsCatalogVisible(row))
+    end if
     if not accepted
+        ' Roll the optimistic paint back to whatever the store actually holds.
+        RepaintPillsFromStore()
         scene = m.top.getScene()
         if scene <> invalid then scene.callFunc("Notify", Lang("homeRows", "toggleFailed"), "error")
         return
     end if
-
-    m.focusedRow = index
-    contentRow = m.list.content.GetChild(index)
-    if contentRow <> invalid and contentRow.GetChildCount() > 0
-        item = contentRow.GetChild(0)
-        item.description = RowDescription(row)
-        item.visibleOnHome = not visible
-    end if
     ReportSettingsSaveFault()
-    UpdatePanel()
+
+    ' Repaint with the collapse rule applied. A catalog that was the last
+    ' visible one takes its section down with it, so the cursor moves to the
+    ' header instead of vanishing with the row.
+    focusKey = RowKey(row)
+    if row.kind = "catalog" and not IsCatalogVisible(row)
+        provider = ProviderForAddress(row.addonAddress)
+        if provider <> invalid and not ProviderExpanded(provider) then focusKey = RowKey(provider)
+    end if
+    BuildRows(focusKey)
 end sub
+
+' Write one row's pill without rebuilding the list. The row component watches
+' its content node's visibleOnHome field.
+sub SetRowPill(index as integer, visible as boolean)
+    content = m.list.content
+    if content = invalid then return
+    entry = content.GetChild(index)
+    if entry = invalid or entry.GetChildCount() = 0 then return
+    item = entry.GetChild(0)
+    if item <> invalid then item.visibleOnHome = visible
+end sub
+
+sub RepaintPillsFromStore()
+    for i = 0 to m.rows.Count() - 1
+        SetRowPill(i, IsRowVisible(m.rows[i]))
+    end for
+end sub
+
+
 
 ' A refused registry write lands as a Scene toast; the setting remains
 ' active for this session.

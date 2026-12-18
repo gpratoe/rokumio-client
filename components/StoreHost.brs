@@ -556,6 +556,11 @@ function SettingsSetLanguage(value as string) as boolean
     return m.stores.settings.SetLanguage(value)
 end function
 
+' settings.SetHomeCatalogsVisible
+function SettingsSetHomeCatalogsVisible(addonAddress as string, catalogs as object, visible as boolean) as boolean
+    return m.stores.settings.SetHomeCatalogsVisible(addonAddress, catalogs, visible)
+end function
+
 ' settings.SetHomeCatalogVisible
 function SettingsSetHomeCatalogVisible(addonAddress as string, metaType as string, catalogId as string, visible as boolean) as boolean
     return m.stores.settings.SetHomeCatalogVisible(addonAddress, metaType, catalogId, visible)

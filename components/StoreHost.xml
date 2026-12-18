@@ -93,6 +93,7 @@
         <function name="SettingsSetAudioPassthrough" />
         <function name="SettingsSetAudioTransmux" />
         <function name="SettingsSetDirectPlayMode" />
+        <function name="SettingsSetHomeCatalogsVisible" />
         <function name="SettingsSetHomeCatalogVisible" />
         <function name="SettingsSetLanguage" />
         <function name="SettingsSetServerAddress" />
