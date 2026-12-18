@@ -439,6 +439,9 @@ end sub
 
 sub ResumeWithControls()
     if m.mode <> "progress" then m.mode = "progress"
+    ' Leaving a trick-play preview: freeze the indicator where the user stopped
+    ' before handing the position over.
+    StopTrickPlayPreview()
     if m.seekPending
         m.top.seekRequest = m.displayPosition
         m.seekPending = false
@@ -521,7 +524,9 @@ function OnKeyEvent(key as string, press as boolean) as boolean
         else if key = "OK"
             if m.top.videoPlaying
                 if m.seekPending
-                    ' Finish the seek and keep playing.
+                    ' Finish the seek and keep playing, with the preview frozen
+                    ' at the committed position.
+                    StopTrickPlayPreview()
                     m.top.seekRequest = m.displayPosition
                     m.seekPending = false
                     m.top.request = "commitSeek"
@@ -562,7 +567,7 @@ end sub
 sub BeginTrickPlay(direction as integer)
     if not m.top.seekAvailable or m.trickPlayKeyHeld then return
     startingTrickPlay = (m.trickPlayDirection = 0)
-    if m.trickPlayDirection = 0
+    if startingTrickPlay
         m.trickPlayDirection = direction
         m.trickPlaySpeed = 1
         m.trickPlayFractionalSeconds = 0.0
@@ -574,17 +579,28 @@ sub BeginTrickPlay(direction as integer)
         end if
         m.trickPlaySpeed = m.trickPlaySpeed + 1
     else
-        if m.trickPlaySpeed <= 1
+        ' Opposite direction brakes first: x3 -> x2 -> x1 -> stop. The direction
+        ' does not flip until the preview has stopped, and stopping is not a
+        ' commit: nothing is sought or played. The next press of the opposite
+        ' key then starts that direction at x1.
+        m.trickPlaySpeed = m.trickPlaySpeed - 1
+        m.trickPlayFractionalSeconds = 0.0
+        if m.trickPlaySpeed <= 0
+            m.trickPlaySpeed = 0
+            m.trickPlayDirection = 0
+            if m.trickPlayTimer <> invalid then m.trickPlayTimer.control = "stop"
             m.trickPlayKeyHeld = true
-            CommitSeekAndReturn()
+            RenderTrickPlay()
             return
         end if
-        m.trickPlaySpeed = m.trickPlaySpeed - 1
     end if
 
     StopSeekRepeat()
     m.mode = "progress"
-    if not m.seekPending
+    ' A fresh start snaps to the real position; a direction/speed change keeps
+    ' the previewed one, or switching direction would jump back to the video's
+    ' current time.
+    if startingTrickPlay and not m.seekPending
         m.displayPosition = m.top.position
     end if
     if startingTrickPlay then m.trickPlayStartPosition = Int(m.displayPosition)
@@ -626,6 +642,14 @@ end sub
 sub StopTrickPlayHold()
     m.trickPlayKeyHeld = false
     RenderTrickPlay()
+end sub
+
+' Stop the preview timer and drop the trick-play state, keeping displayPosition
+' and seekPending for the caller to commit. Without the timer stop the progress
+' indicator kept moving after OK.
+sub StopTrickPlayPreview()
+    if m.trickPlayTimer <> invalid then m.trickPlayTimer.control = "stop"
+    ClearTrickPlay()
 end sub
 
 sub ClearTrickPlay()
