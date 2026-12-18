@@ -131,6 +131,10 @@ sub init()
     m.subtitlePickerSelectedTrackName = ""
     m.subtitlePickerTracks = []
     m.audioTrackOptions = []
+    ' True once the platform has reported this play's audio tracks. The Video
+    ' field keeps the previous stream's list until the new content initializes,
+    ' so an ungated read leaks one video's tracks into the next.
+    m.audioTracksForPlay = false
     m.audioTrackIndex = 0
     m.audioTrackOffset = 0
 
@@ -226,6 +230,13 @@ function OnEnter(params as object) as void
     m.lastTrackingAction = ""
     m.lastTrackingTimeMs = -1
     m.trackingEnded = false
+    ' A new play starts with no audio tracks until Roku reports its own.
+    m.audioTracksForPlay = false
+    m.audioTrackOptions = []
+    if m.subtitlePicker <> invalid
+        m.subtitlePicker.audioTracks = []
+        m.subtitlePicker.selectedAudioTrack = ""
+    end if
     SetupTorrentStats(params)
     ' The status line is cleared here, not left to the first onVideoStateChanged.
     ' "playing" is the only branch that clears it (see below), and a stream that
@@ -2009,7 +2020,7 @@ sub ConfigurePlaybackControls()
     subtitleLanguages = RebuildSubtitleLanguageGroups()
     subtitlesAvailable = subtitleLanguages.embedded.Count() > 0 or subtitleLanguages.addon.Count() > 0
     audio = BuildAudioTrackOptions()
-    audioAvailable = audio.Count() > 1
+    audioAvailable = (m.audioTracksForPlay and audio.Count() > 1)
     m.playbackControls.subtitlesAvailable = subtitlesAvailable
     m.playbackControls.audioAvailable = audioAvailable
     UpdatePlaybackControlsData()
@@ -2175,7 +2186,7 @@ sub RefreshOpenSubtitlePickerData()
     m.subtitlePicker.selectedSubtitleIndex = m.subtitleIndex
     m.subtitlePicker.subtitleDelaySeconds = m.subtitleDelaySeconds
     m.subtitlePicker.subtitleDelayEnabled = SubtitleDelayAdjustable()
-    if m.video <> invalid and m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
+    if m.audioTracksForPlay and m.video <> invalid and m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
         m.subtitlePicker.audioTracks = m.video.availableAudioTracks
     else
         m.subtitlePicker.audioTracks = []
@@ -2184,6 +2195,8 @@ sub RefreshOpenSubtitlePickerData()
 end sub
 
 sub onAudioTracksChanged()
+    ' From here on the field describes THIS play.
+    m.audioTracksForPlay = true
     m.audioTrackOptions = BuildAudioTrackOptions()
     ConfigurePlaybackControls()
     if m.subtitlePickerOpen and m.subtitlePicker <> invalid
@@ -2557,7 +2570,7 @@ sub OpenSubtitlePicker(entryButton = 1 as integer)
     m.subtitlePickerTracks = BuildSubtitlePickerTracks()
 
     audioTracks = []
-    if m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
+    if m.audioTracksForPlay and m.video.HasField("availableAudioTracks") and m.video.availableAudioTracks <> invalid
         audioTracks = m.video.availableAudioTracks
     end if
 

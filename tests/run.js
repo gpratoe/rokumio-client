@@ -6185,12 +6185,20 @@ function checkCustomSubtitleRendererContract() {
         !/m\.trickPlaySpeed = 1/.test(controlsBody('BeginTrickPlay')) ||
         !/m\.trickPlaySpeed = m\.trickPlaySpeed \+ 1/.test(controlsBody('BeginTrickPlay')) ||
         !/m\.trickPlaySpeed >= 3[\s\S]*?return/.test(controlsBody('BeginTrickPlay')) ||
-        !/m\.trickPlaySpeed <= 1[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('BeginTrickPlay')) ||
-        !/m\.trickPlaySpeed = m\.trickPlaySpeed - 1/.test(controlsBody('BeginTrickPlay')) ||
+        /CommitSeekAndReturn\(\)/.test(controlsBody('BeginTrickPlay')) ||
+        !/m\.trickPlaySpeed <= 0[\s\S]*?m\.trickPlayDirection = 0[\s\S]*?m\.trickPlayTimer\.control = "stop"[\s\S]*?return/.test(controlsBody('BeginTrickPlay')) ||
         !/PlaybackControlsTrickPlayRate\(m\.trickPlaySpeed, m\.layout\.trickPlay\.timelineSecondsPerSecond\)/.test(controlsBody('AdvanceTrickPlayPreview')) ||
         !/m\.top\.request = "trickPlay"/.test(controlsBody('BeginTrickPlay')) ||
         !/request = "trickPlay"[\s\S]*?m\.video\.control = "pause"/.test(body('onPlaybackControlsRequest'))) {
         err('Rewind/Fast Forward must preview continuously from x1 through x3 and pause during preview');
+    }
+    if (!/sub StopTrickPlayPreview\(\)[\s\S]*?m\.trickPlayTimer\.control = "stop"/.test(controlsBrs) ||
+        !/sub ResumeWithControls\(\)[\s\S]*?StopTrickPlayPreview\(\)/.test(controlsBody('ResumeWithControls')) ||
+        !/key = "OK"[\s\S]*?StopTrickPlayPreview\(\)[\s\S]*?m\.top\.request = "commitSeek"/.test(controlsBody('OnKeyEvent'))) {
+        err('committing or leaving a trick-play preview must stop the preview timer, or the progress indicator keeps moving');
+    }
+    if (/else[\s\S]*?CommitSeekAndReturn\(\)/.test(controlsBody('BeginTrickPlay'))) {
+        err('changing trick-play direction must not commit and resume playback');
     }
     if (!/if key = "OK"[\s\S]*?callFunc\("ShowProgress"\)/.test(body('OnKeyEvent')) ||
         !/if key = "pause"[\s\S]*?m\.video\.control = "pause"[\s\S]*?callFunc\("CurrentMode"\) = "actions"[\s\S]*?HandleTransportKey/.test(body('OnKeyEvent')) ||
