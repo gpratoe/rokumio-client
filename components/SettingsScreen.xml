@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="SettingsScreen" extends="Screen">
-    <!-- App preferences, grouped into sections: one chip per section along the
-         top, the options of the selected section below. Values are persisted
-         through SettingsStore. Editing the server address opens a system
-         KeyboardDialog; the language row cycles its options on OK. -->
+    <!-- App preferences as a split-pane TV layout: a quiet section rail on the
+         left, the rows of the active section on the right, and a full-width
+         help band under both. Green is a brand detail only (the active-section
+         dot); focus is the white plate. Values persist through SettingsStore. -->
     <interface>
         <function name="OnEnter" />
         <function name="OnExit" />
         <function name="OnBackPressed" />
+        <function name="FocusList" />
         <field id="pushRequest" type="assocarray" alwaysNotify="true" />
     </interface>
 
@@ -24,59 +25,70 @@
 
         <Label
             id="settingsTitle"
-            translation="[80, 48]"
-            width="1760"
-            height="60"
+            translation="[96, 64]"
+            width="800"
+            height="64"
+            vertAlign="center"
             font="font:LargeBoldSystemFont" />
+        <Label
+            id="settingsStatus"
+            translation="[1024, 72]"
+            width="800"
+            height="48"
+            horizAlign="right"
+            vertAlign="center"
+            font="font:SmallSystemFont" />
+        <Rectangle id="headerRule" translation="[96, 152]" width="1728" height="1" />
 
-        <!-- Section chips. The selected section is marked `active` (dimmed) so
-             the chip row and the options below agree on which section is shown. -->
-        <ChipsRow id="settingsChips" translation="[80, 150]" />
+        <!-- Section rail: one entry per section, 384 wide. Separation from
+             the rows is a single hairline, not a filled block. -->
+        <ChevronList
+            id="sectionRail"
+            translation="[96, 200]"
+            numRows="4"
+            itemWidth="384"
+            rowHeight="64"
+            rowComponent="SettingsNavItem"
+            showChevrons="false"
+            exitUp="false"
+            exitOptions="false" />
 
-        <!-- Options for the selected section (shared custom-node list). -->
+        <Rectangle id="railDivider" translation="[511, 200]" width="2" height="472" />
+
+        <!-- Options of the active section. -->
         <ChevronList
             id="settingsList"
-            translation="[80, 240]"
+            translation="[544, 200]"
             numRows="5"
-            itemWidth="1000"
-            rowHeight="110"
-            rowComponent="PrefRow"
-            exitUp="true"
-            exitOptions="true" />
+            itemWidth="1280"
+            rowHeight="88"
+            rowComponent="SettingsOptionItem"
+            exitUp="false"
+            exitOptions="false" />
 
-        <!-- Side panel: follows the focused row and explains it. -->
-        <Group id="infoPanel" translation="[1140, 240]">
-            <Rectangle id="infoPlate" width="700" height="700" />
-            <Label
-                id="infoTitle"
-                translation="[40, 30]"
-                width="620"
-                height="60"
-                horizAlign="center"
-                font="font:MediumBoldSystemFont" />
+        <!-- Help band: only the explanation of the focused row (its title and
+             value are already on the row), plus the warning and the caption
+             preview. Never takes focus. -->
+        <Rectangle id="footerRule" translation="[96, 720]" width="1728" height="1" />
+        <Group id="infoPanel" translation="[96, 752]">
             <Label
                 id="infoWarn"
-                translation="[40, 92]"
-                width="620"
-                height="34"
-                horizAlign="center"
+                translation="[0, 0]"
+                width="1728"
+                height="28"
                 visible="false"
                 font="font:SmallSystemFont" />
-            <!-- MultiStyleLabel so codec names can be bold inside the sentence;
-                 styles are set in code from the theme. -->
             <MultiStyleLabel
                 id="infoBody"
-                translation="[40, 140]"
-                width="620"
-                height="520"
-                horizAlign="center"
+                translation="[0, 36]"
+                width="1728"
+                height="200"
                 vertAlign="top"
                 wrap="true" />
-
-            <!-- Subtitle appearance preview: two sample caption lines drawn
-                 with the saved size, plate and text color instead of a
-                 paragraph of explanation. -->
-            <Group id="subtitlePreview" translation="[40, 150]" visible="false">
+            <Group id="subtitlePreview" translation="[0, 36]" visible="false">
+                <!-- A stand-in for the picture: black caption plates and white
+                     or yellow text are invisible on a black stage. -->
+                <Rectangle id="subtitlePreviewStage" width="1728" height="176" />
                 <Font id="subtitlePreviewFont" uri="pkg:/fonts/LiberationSans-Bold.ttf" size="48" />
                 <Rectangle id="subtitlePreviewBg1" />
                 <Label id="subtitlePreviewLine1" font="dictionary:subtitlePreviewFont" vertAlign="center" />
@@ -84,13 +96,5 @@
                 <Label id="subtitlePreviewLine2" font="dictionary:subtitlePreviewFont" vertAlign="center" />
             </Group>
         </Group>
-
-        <!-- Status line below the options window. -->
-        <Label
-            id="settingsStatus"
-            translation="[80, 940]"
-            width="1760"
-            height="40"
-            font="font:SmallSystemFont" />
     </children>
 </component>

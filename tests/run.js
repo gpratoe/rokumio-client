@@ -3436,31 +3436,21 @@ function checkSettingsSectionsContract() {
     const read = (f) => fs.readFileSync(path.join(projectRoot, f), 'utf8');
     const xml = read('components/SettingsScreen.xml');
     const brs = read('components/SettingsScreen.brs');
-    const chipContent = read('components/ChipContent.xml');
-    const chipsRow = read('components/ChipsRow.brs');
     let ok = true;
     const err = (m) => { console.error(m); ok = false; };
 
-    if (!/id="settingsChips"/.test(xml)) {
-        err('SettingsScreen.xml has no settingsChips row — the sections have no selector and the screen is a flat list again');
+    // Split pane: a section rail on the left, the active section's rows on the
+    // right. Both are the shared custom-node list.
+    if (!/<ChevronList\s+id="sectionRail"/.test(xml) || !/rowComponent="SettingsNavItem"/.test(xml)) {
+        err('SettingsScreen.xml has no sectionRail ChevronList — the sections have no TV-native selector');
     }
-    if (!/<ChipsRow\s+id="settingsChips"/.test(xml)) {
-        err('SettingsScreen.xml does not render settingsChips as a ChipsRow — the section row would not be a focusable chip row');
+    if (!/m\.rail\s*=\s*m\.top\.FindNode\("sectionRail"\)/.test(brs) ||
+        !/m\.rail\.ObserveField\("rowItemFocused",\s*"onRailFocused"\)/.test(brs) ||
+        !/m\.rail\.ObserveField\("rowItemSelected",\s*"onRailSelected"\)/.test(brs)) {
+        err('SettingsScreen.brs does not observe the section rail — moving or selecting a section would change nothing');
     }
-    if (!/id="active"/.test(chipContent)) {
-        err('ChipContent.xml has no `active` field — the selected section can then only be told apart by the focus ring, which answers "where am I" and not "what is showing"');
-    }
-    if (!/m\.chips\s*=\s*m\.top\.FindNode\("settingsChips"\)/.test(brs)) {
-        err('SettingsScreen.brs does not hold the chips row — the screen cannot switch sections without it');
-    }
-    if (!/m\.chips\.ObserveField\("selection",\s*"onChipSelected"\)/.test(brs)) {
-        err('SettingsScreen.brs does not observe the chip row — pressing a section would change nothing');
-    }
-    if (!/active:\s*\(i\s*=\s*m\.activeSection\)/.test(brs)) {
-        err('SettingsScreen.brs never marks the selected chip active — the chip row and the list below can disagree about which section is on screen');
-    }
-    if (!/key = "left"/.test(chipsRow) || !/key = "right"/.test(chipsRow) || !/key = "OK"/.test(chipsRow)) {
-        err('ChipsRow.brs does not answer Left/Right/OK itself — every screen embedding a chips row would have to re-plumb the keys');
+    if (!/item\.setField\("active",\s*i\s*=\s*m\.activeSection\)/.test(brs)) {
+        err('SettingsScreen.brs never marks the active section on the rail — the rail and the rows can disagree about which section is shown');
     }
     if (!/section\s*=\s*m\.sections\[m\.activeSection\]/.test(brs)) {
         err('SettingsScreen.brs does not build the list from the selected section — the rows are flat again, so adding a setting scrambles the list');
@@ -3521,7 +3511,7 @@ function checkSettingsSectionsContract() {
     if (!/sub RefreshValues\(\)/.test(brs)) {
         err('SettingsScreen.brs has no RefreshValues() — a value change would have to rebuild the list, and that is what moves the cursor');
     }
-    if (!/node\.description\s*=\s*RowValue\(/.test(brs)) {
+    if (!/node\.description\s*=\s*RowShortValue\(/.test(brs)) {
         err('SettingsScreen.brs does not write the value into the row\'s content node — the row would keep showing the old value');
     }
     // The rows ARE their actions now. Reading a field off one is a type the
@@ -3530,8 +3520,11 @@ function checkSettingsSectionsContract() {
     if (/\brow\.(action|title|value)\b/.test(brs) || /m\.rows\[[^\]]*\]\.(action|title|value)/.test(brs)) {
         err('SettingsScreen.brs reads a field off a row — the rows are actions now, not records, and a string does not have fields. BrightScript cannot catch that and the interpreter never runs it, so it only shows up on the device');
     }
-    if (!/m\.infoTitle\.text\s*=\s*RowLabel\(/.test(brs)) {
-        err('SettingsScreen.brs does not take the panel title from RowLabel() — the panel describes the focused row, and the row is an action');
+    if (!/m\.infoBody\.text\s*=\s*PanelBody\(action\)/.test(brs) || !/m\.infoWarn\.text\s*=\s*warning/.test(brs)) {
+        err('SettingsScreen.brs does not paint the focused row\'s explanation and warning in the help band');
+    }
+    if (/id="infoTitle"/.test(xml) || /m\.infoTitle\./.test(brs)) {
+        err('the help band repeats the row title/value that the focused button already shows');
     }
     // And the row has to notice: the RowList does not re-read a content node
     // whose fields changed, so the row watches them itself.
@@ -3543,17 +3536,20 @@ function checkSettingsSectionsContract() {
     // The options use the shared custom-node ChevronList: overflow is shown
     // with chevron indicators/windowing, and the focused row is preserved
     // across rebuilds so the cursor does not jump.
-    if (!/<ChevronList\s+id="settingsList"/.test(xml) || !/rowComponent="PrefRow"/.test(xml)) {
+    if (!/<ChevronList\s+id="settingsList"/.test(xml) || !/rowComponent="SettingsOptionItem"/.test(xml)) {
         err('SettingsScreen.xml does not use the shared ChevronList for options — options would diverge from the custom list behavior/style');
     }
     if (!/m\.focusedRow/.test(brs) || !/m\.list\.focusRow\s*=/.test(brs)) {
         err('SettingsScreen.brs does not preserve the focused option across rebuilds — the cursor would jump');
     }
 
-    // Focus travel between the chips and options. Up/options at the top exits
-    // the list to chips; Down from chips enters the list.
-    if (!/focusExit/.test(brs) || !/SetListFocus/.test(brs) || !/m\.chips\.callFunc\("HoldingFocus"\)/.test(brs)) {
-        err('SettingsScreen.brs does not handle chip↔options focus travel — Up from options or Down from chips would not move focus correctly');
+    // Focus travel between the rail and the options: Left/Right swap panes,
+    // and Back climbs from options to the rail before leaving the screen.
+    if (!/m\.region = "rail"/.test(brs) || !/m\.region = "options"/.test(brs) ||
+        !/SetListFocus/.test(brs) || !/BlurListFocus/.test(brs) ||
+        !/key = "left"[\s\S]*?FocusRail\(\)/.test(brs) || !/key = "right"[\s\S]*?FocusOptions\(\)/.test(brs) ||
+        !/function OnBackPressed\(\) as boolean[\s\S]*?m\.region = "options"[\s\S]*?FocusRail\(\)[\s\S]*?return true/.test(brs)) {
+        err('SettingsScreen.brs does not handle rail↔options focus travel — Left/Right or Back would not move focus correctly');
     }
 
     // The device is asked ONCE per visit to the screen. Asking again when a
