@@ -72,8 +72,18 @@ sub ApplyContent()
     m.visibleOnHome = content.visibleOnHome
     if m.isProvider
         m.title.font = "font:MediumBoldSystemFont"
+        m.title.translation = [32, 0]
+        m.title.width = 1200
+        m.hairline.translation = [0, 87]
+        m.hairline.width = 1728
     else
         m.title.font = "font:MediumSystemFont"
+        ' A catalog belongs to the provider above it: indent it so the
+        ' hierarchy reads at a glance.
+        m.title.translation = [64, 0]
+        m.title.width = 1168
+        m.hairline.translation = [64, 87]
+        m.hairline.width = 1664
     end if
     UpdateLook()
 end sub
