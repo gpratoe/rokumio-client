@@ -232,25 +232,56 @@ sub onRowSelected()
     if index < 0 or index >= m.rows.Count() or m.stores = invalid then return
 
     row = m.rows[index]
-    accepted = true
+    ' Optimistic paint: flip the pill now, before the registry writes, so the
+    ' switch is instant. The store stays the authority - a refusal repaints
+    ' from it below.
     if row.kind = "provider"
         target = not AllCatalogsVisible(row.catalogs)
-        for each catalog in row.catalogs
-            if not m.stores.settings.callFunc("SettingsSetHomeCatalogVisible", catalog.addonAddress, catalog.metaType, catalog.catalogId, target) then accepted = false
+        SetRowPill(index, target)
+        for i = 0 to m.rows.Count() - 1
+            if m.rows[i].kind = "catalog" and m.rows[i].addonAddress = row.addonAddress then SetRowPill(i, target)
         end for
+    else
+        SetRowPill(index, not IsCatalogVisible(row))
+    end if
+
+    accepted = true
+    if row.kind = "provider"
+        ' One store call and one save for the whole provider, not one per
+        ' catalog: 30+ saves on the render thread is the hang.
+        accepted = m.stores.settings.callFunc("SettingsSetHomeCatalogsVisible", row.addonAddress, row.catalogs, target)
     else
         accepted = m.stores.settings.callFunc("SettingsSetHomeCatalogVisible", row.addonAddress, row.metaType, row.catalogId, not IsCatalogVisible(row))
     end if
     if not accepted
+        ' Roll the optimistic paint back to whatever the store actually holds.
+        RepaintPillsFromStore()
         scene = m.top.getScene()
         if scene <> invalid then scene.callFunc("Notify", Lang("homeRows", "toggleFailed"), "error")
         return
     end if
     ReportSettingsSaveFault()
-    ' Provider pills depend on every catalog below them, so repaint the list
-    ' and put the cursor back on the row that was pressed.
-    BuildRows(index)
+    ' Confirm against the store; no list rebuild, so focus never moves.
+    RepaintPillsFromStore()
 end sub
+
+' Write one row's pill without rebuilding the list. The row component watches
+' its content node's visibleOnHome field.
+sub SetRowPill(index as integer, visible as boolean)
+    content = m.list.content
+    if content = invalid then return
+    entry = content.GetChild(index)
+    if entry = invalid or entry.GetChildCount() = 0 then return
+    item = entry.GetChild(0)
+    if item <> invalid then item.visibleOnHome = visible
+end sub
+
+sub RepaintPillsFromStore()
+    for i = 0 to m.rows.Count() - 1
+        SetRowPill(i, IsRowVisible(m.rows[i]))
+    end for
+end sub
+
 
 
 ' A refused registry write lands as a Scene toast; the setting remains
