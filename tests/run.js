@@ -4784,8 +4784,15 @@ function checkEpisodeSeriesBatchContract() {
         if ((seriesData.match(/for each video in meta\.videos/g) || []).length !== 1) {
             err('EpisodesStore.SeriesData() must group the videos in one pass over meta.videos');
         }
-        if (/EpisodesForSeason\(|OrderedVideoIds\(/.test(seriesData)) {
-            err('EpisodesStore.SeriesData() calls an old per-season/repeated-scan helper instead of deriving groups and ids from the grouped data');
+        if (/EpisodesForSeason\(/.test(seriesData)) {
+            err('EpisodesStore.SeriesData() calls an old per-season/repeated-scan helper instead of deriving groups from the grouped data');
+        }
+        // The bitfield order must match Stremio's (all videos, sorted season ->
+        // episode -> released), so it is shared with OrderedVideoIds rather than
+        // re-derived from the display runs. That helper is one pass + a small
+        // sort, not the per-season full-meta copy this test exists to prevent.
+        if (!/m\.OrderedVideoIds\(seriesId, meta\)/.test(seriesData)) {
+            err('EpisodesStore.SeriesData() does not use the canonical OrderedVideoIds() bitfield order');
         }
     }
 

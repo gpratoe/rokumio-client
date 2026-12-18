@@ -881,17 +881,20 @@ class LibraryStore
     ' The id to report as the bitfield's "last watched" slot: the last watched
     ' id in display order, or the caller's current episode when the set has
     ' nothing watched (that slot must never be empty — the decoder refuses it).
+    ' The anchor stremio-watched-bitfield serializes: the LAST watched id in
+    ' the ordered list (last true bit), or the first id when nothing is watched.
+    ' It deliberately ignores the just-edited videoId: after an unwatch that id
+    ' is no longer watched, and anchoring on it would shift the bits on the
+    ' next device that realigns around the anchor.
     function LastWatchedId(set as object, orderedEpisodeIds as object, videoId as string) as string
-        if set = invalid or orderedEpisodeIds = invalid then return videoId
-        for i = orderedEpisodeIds.Count() - 1 to 0 step -1
-            id = orderedEpisodeIds[i]
-            if id <> invalid and set[id] <> invalid then return id
-        end for
-        if videoId = invalid or videoId = "" then
-            if orderedEpisodeIds.Count() > 0 then return orderedEpisodeIds[0]
-            return ""
+        if orderedEpisodeIds = invalid or orderedEpisodeIds.Count() = 0 then return videoId
+        if set <> invalid
+            for i = orderedEpisodeIds.Count() - 1 to 0 step -1
+                id = orderedEpisodeIds[i]
+                if id <> invalid and set[id] <> invalid then return id
+            end for
         end if
-        return videoId
+        return orderedEpisodeIds[0]
     end function
 
     ' Reconcile the store with the account's remote library (from the
