@@ -190,6 +190,7 @@
             "shown": "Visible",
             "hidden": "Hidden",
             "panelProvider": "Provided by {addon}",
+            "providerCount": "{count} catalogs",
             "notSaved": "Home row preferences could not be saved.",
             "toggleFailed": "This catalog could not be updated."
         },
@@ -579,6 +580,7 @@
             "shown": "Visible",
             "hidden": "Oculto",
             "panelProvider": "Ofrecido por {addon}",
+            "providerCount": "{count} catálogos",
             "notSaved": "No se pudieron guardar las preferencias de Home.",
             "toggleFailed": "No se pudo actualizar este catálogo."
         },

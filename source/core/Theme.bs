@@ -53,6 +53,7 @@ function Theme() as object
             toastBg: "0x101813D9"
             segmentIdle: "0x2A3530FF"
             previewStage: "0x3A3A3AFF"
+            toggleOff: "0x4A4A4AFF"
         }
     end if
     return m._theme

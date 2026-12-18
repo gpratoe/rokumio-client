@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="HomeCatalogRow" extends="Group">
+    <!-- One row in the Manage Home rows list: a provider header (toggles all
+         of its catalogs) or one catalog. Focus is the app's white plate; idle
+         rows are separated by a hairline. The state is a pill switch: green
+         when on, grey when off. -->
     <interface>
         <field id="itemContent" type="node" />
         <field id="itemHasFocus" type="boolean" />
@@ -10,22 +14,13 @@
     <script type="text/brightscript" uri="pkg:/source/core/Theme.bs" />
 
     <children>
-        <Rectangle id="rowFace" width="992" height="102" translation="[4, 4]" />
-        <Label
-            id="rowTitle"
-            width="600"
-            height="110"
-            translation="[24, 0]"
-            horizAlign="left"
-            vertAlign="center"
-            font="font:MediumBoldSystemFont" />
-        <Label
-            id="rowVisibility"
-            width="336"
-            height="110"
-            translation="[640, 0]"
-            horizAlign="right"
-            vertAlign="center"
-            font="font:MediumBoldSystemFont" />
+        <Rectangle id="rowFace" visible="false" />
+        <Rectangle id="rowHairline" />
+        <Label id="rowTitle" translation="[32, 0]" width="1200" height="88" vertAlign="center" font="font:MediumSystemFont" />
+        <Label id="rowMeta" translation="[1240, 0]" width="330" height="88" horizAlign="right" vertAlign="center" font="font:SmallSystemFont" />
+        <Group id="toggle" translation="[1620, 24]">
+            <Rectangle id="toggleTrack" width="76" height="40" />
+            <Rectangle id="toggleThumb" translation="[5, 5]" width="30" height="30" />
+        </Group>
     </children>
 </component>
