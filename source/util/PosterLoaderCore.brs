@@ -193,6 +193,7 @@ sub PosterLoaderCore_OnTargetChanged(state as object)
 end sub
 
 sub PosterLoaderCore_OnUriChanged(state as object)
+    if state = invalid then return
     top = state.top
     if top = invalid then return
     state.requestedUri = PosterLoaderCore_StringOf(top.uri)
@@ -204,6 +205,7 @@ sub PosterLoaderCore_OnUriChanged(state as object)
 end sub
 
 sub PosterLoaderCore_Load(state as object, uri = invalid as dynamic)
+    if state = invalid then return
     top = state.top
     if top = invalid then return
     if uri <> invalid
@@ -219,6 +221,7 @@ sub PosterLoaderCore_Load(state as object, uri = invalid as dynamic)
 end sub
 
 sub PosterLoaderCore_Retry(state as object)
+    if state = invalid then return
     if PosterLoaderCore_StringOf(state.requestedUri) = "" then return
     state.retryPending = false
     PosterLoaderCore_StopRetryTimer(state)
@@ -227,6 +230,7 @@ sub PosterLoaderCore_Retry(state as object)
 end sub
 
 sub PosterLoaderCore_Clear(state as object)
+    if state = invalid then return
     top = state.top
     state.requestedUri = ""
     if top <> invalid then top.uri = ""
@@ -246,6 +250,7 @@ sub PosterLoaderCore_Clear(state as object)
 end sub
 
 sub PosterLoaderCore_OnTargetLoadStatus(state as object)
+    if state = invalid then return
     if state.clearing then return
     top = state.top
     if top = invalid then return
@@ -285,6 +290,7 @@ sub PosterLoaderCore_OnTargetLoadStatus(state as object)
 end sub
 
 sub PosterLoaderCore_OnRetryTimer(state as object)
+    if state = invalid then return
     state.retryPending = false
     if PosterLoaderCore_StringOf(state.requestedUri) = "" then return
     top = state.top
@@ -300,6 +306,7 @@ sub PosterLoaderCore_OnRetryTimer(state as object)
 end sub
 
 sub PosterLoaderCore_OnLoadingTimeout(state as object)
+    if state = invalid then return
     ' Consume watchdog fire; if a new loading phase is valid it will be started explicitly.
     ' Disabled in app configs (loadingTimeoutMs=0): kept for explicit opt-in cases, but
     ' timing-based retries churned on slow/latency-heavy networks in practice.

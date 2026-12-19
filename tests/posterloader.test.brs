@@ -402,3 +402,18 @@ sub Test_PosterLoader_IgnoresInvalidState()
     PosterLoaderCore_OnTargetChanged(invalid)
     Harness_Ok(true, "invalid state is ignored instead of crashing")
 end sub
+
+sub Test_PosterLoader_MethodsIgnoreInvalidState()
+    Harness_Suite("PosterLoader methods ignore an unset state")
+    ' PosterTile calls Load via callFunc from onitemcontentchanged, which can
+    ' fire before the wrapper's init has built m.loaderState. `state.top` used
+    ' to be a hard &hec crash on device.
+    PosterLoaderCore_Load(invalid)
+    PosterLoaderCore_Retry(invalid)
+    PosterLoaderCore_Clear(invalid)
+    PosterLoaderCore_OnUriChanged(invalid)
+    PosterLoaderCore_OnTargetLoadStatus(invalid)
+    PosterLoaderCore_OnRetryTimer(invalid)
+    PosterLoaderCore_OnLoadingTimeout(invalid)
+    Harness_Ok(true, "invalid state is ignored instead of crashing")
+end sub
